@@ -3,4 +3,4 @@ __pycache__/
 *.py[cod]
 .env
 /harness.toml
-/opensandbox.toml
+/data/

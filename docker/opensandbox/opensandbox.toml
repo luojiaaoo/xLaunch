@@ -1,0 +1,20 @@
+[server]
+host = "0.0.0.0"
+port = 8090
+
+[runtime]
+type = "docker"
+execd_image = "opensandbox/execd:release-1.3.0"
+
+[docker]
+network_mode = "xlaunch_packages"
+host_ip = "127.0.0.1"
+publish_host = "127.0.0.1"
+no_new_privileges = true
+
+[docker.sandbox_env]
+PIP_INDEX_URL = "http://nexus:8081/repository/pypi-group/simple/"
+PIP_TRUSTED_HOST = "nexus:8081"
+UV_DEFAULT_INDEX = "http://nexus:8081/repository/pypi-group/simple/"
+UV_ALLOW_INSECURE_HOST = "nexus:8081"
+npm_config_registry = "http://nexus:8081/repository/npm-group/"

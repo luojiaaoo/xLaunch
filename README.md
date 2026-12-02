@@ -6,11 +6,10 @@ xLaunch 提供一个免认证的本地开发接口 `POST /api/harness`。FastAPI
 
 ## 本地启动
 
-首次启动前，在仓库根目录用 PowerShell 从示例创建本地配置。
+首次启动前，在仓库根目录用 PowerShell 从示例创建 Harness 配置。
 
 ```powershell
 Copy-Item harness.toml.example harness.toml
-Copy-Item opensandbox.toml.example opensandbox.toml
 ```
 
 编辑 `harness.toml`，填写 `[model].id`。使用兼容 OpenAI Chat Completions 的模型服务时，将 `[model].base_url` 改为该服务的 API 地址。模型需支持工具调用，且 API 地址需能从沙箱容器访问。
@@ -18,8 +17,10 @@ Copy-Item opensandbox.toml.example opensandbox.toml
 在仓库根目录运行以下 PowerShell 命令。需要 Docker 的 Linux 容器引擎和 uv。
 
 ```powershell
-docker build -t xlaunch-worker:local .
+docker build -f docker/worker/Dockerfile -t xlaunch-worker:local .
 docker compose up -d --wait
+# 首次启动时运行一次，创建包代理仓库。
+docker compose run --rm nexus-init
 
 $env:OPENAI_API_KEY = "<模型 API Key>"
 uv run --locked uvicorn xlaunch.app:app --host 127.0.0.1 --port 8000
@@ -37,6 +38,15 @@ uv run --locked uvicorn xlaunch.app:app --host 127.0.0.1 --port 8000
 '{"prompt":"Read notes.txt and summarize it in one sentence.","files":{"notes.txt":"The prototype is running in Docker."}}' |
   curl.exe -N http://127.0.0.1:8000/api/harness -H "Content-Type: application/json" --data-binary "@-"
 ```
+
+## 依赖缓存
+
+Nexus 社区版的配置和缓存保存在 `data/nexus-data/`。初始化会创建两个供沙箱匿名读取的仓库组。首次下载前，在本机管理界面 `http://127.0.0.1:8081` 使用 `admin` 登录并完成社区版许可向导。初始化生成的管理员密码保存在 `data/nexus-data/xlaunch-admin.password`。
+
+- `pypi-group` 依次包含清华、南京大学、中国科大和 PyPI 官方源。
+- `npm-group` 依次包含 npmmirror、腾讯云和 npm 官方源。
+
+Compose 直接挂载 `docker/opensandbox/opensandbox.toml`。OpenSandbox 通过该文件为新沙箱设置 pip、uv 和 npm 的默认仓库。沙箱在 `xlaunch_packages` Docker 网络上通过 `nexus:8081` 访问仓库组。
 
 ## 请求和事件
 
