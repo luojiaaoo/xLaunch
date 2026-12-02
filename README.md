@@ -64,4 +64,4 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 
 客户端可按 `call_id` 关联同一次工具调用，按到达顺序拼接 `text.delta`，在收到 `run.completed` 或 `run.error` 后结束处理。`tool.completed` 的 `ok` 表示工具调用是否正常返回。浏览器可用 `fetch` 发送 POST 并读取响应流。
 
-FastAPI 和 OpenSandbox 控制端口默认在本机监听。运行 `docker compose down` 可停止这些服务。
+xLaunch API 的 `8000` 和 Nexus 管理界面的 `8081` 发布到宿主机。OpenSandbox 的 `8090` 仅在 `xlaunch` Docker 网络内使用。运行 `docker compose down` 可停止这些服务。
