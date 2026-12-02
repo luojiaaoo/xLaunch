@@ -1,6 +1,5 @@
 """在沙箱内运行 MAF，并将模型文本和工具事件写入标准输出。"""
 
-import asyncio
 import os
 from collections.abc import Awaitable, Callable
 from uuid import uuid4
@@ -13,6 +12,7 @@ from agent_framework import (
 )
 from agent_framework.openai import OpenAIChatCompletionClient
 from anyio import Path, TemporaryDirectory
+from asyncer import runnify
 
 from xlaunch.schema.api import HarnessRequest
 from xlaunch.schema.harness import REQUEST_FILE, WorkerEvent
@@ -91,4 +91,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    runnify(main)()

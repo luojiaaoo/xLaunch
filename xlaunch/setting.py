@@ -4,8 +4,9 @@ import os
 from typing import Literal
 from urllib.parse import urlsplit
 
-from anyio import Path, to_thread
+from anyio import Path
 from async_lru import alru_cache
+from asyncer import asyncify
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from pydantic_settings import (
@@ -103,7 +104,7 @@ async def load_settings() -> Settings:
     try:
         await Path(HARNESS_CONFIG_FILE).stat()
         # Pydantic 的 TOML 加载器是同步的，在工作线程中调用它。
-        return await to_thread.run_sync(Settings)
+        return await asyncify(Settings)()
     except FileNotFoundError as exc:
         raise HTTPException(
             503, "Create harness.toml in the working directory."

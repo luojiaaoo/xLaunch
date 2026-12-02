@@ -1,14 +1,14 @@
 """管理一次 Harness 运行的沙箱生命周期和事件流。"""
 
-import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import suppress
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from json import JSONDecodeError, JSONDecoder
 from uuid import uuid4
 
-from anyio import CancelScope
+from anyio import CancelScope, create_memory_object_stream, fail_after
+from asyncer import create_task_group
 from opensandbox import Sandbox
 from opensandbox.config import ConnectionConfig
 from opensandbox.models.execd import ExecutionHandlers, OutputMessage, RunCommandOpts
@@ -24,27 +24,36 @@ MAX_WORKER_EVENT = 256_000
 
 
 class HarnessRun:
-    def __init__(self, request: HarnessRequest, settings: Settings) -> None:
+    def __init__(self) -> None:
         self.id = uuid4().hex
         # 客户端读取较慢时暂停接收更多事件，限制内存中的待发送队列。
-        self._events: asyncio.Queue[RunEvent] = asyncio.Queue(maxsize=32)
-        self._task = asyncio.create_task(self._run(request, settings))
+        self._send_events, self._receive_events = create_memory_object_stream[RunEvent](
+            32
+        )
+
+    @classmethod
+    @asynccontextmanager
+    async def start(
+        cls, request: HarnessRequest, settings: Settings
+    ) -> AsyncIterator["HarnessRun"]:
+        """开始一次运行，退出时等待任务完成沙箱清理。"""
+        run = cls()
+        with run._send_events, run._receive_events:
+            async with create_task_group() as tasks:
+                tasks.soonify(run._run)(request, settings)
+                try:
+                    yield run
+                finally:
+                    tasks.cancel_scope.cancel()
 
     async def events(self) -> AsyncIterator[RunEvent]:
-        while True:
-            event = await self._events.get()
+        async for event in self._receive_events:
             yield event
             if event[0] in {"run.completed", "run.error"}:
                 return
 
-    async def close(self) -> None:
-        self._task.cancel()
-        # 屏蔽请求的取消信号，等运行任务完成远端沙箱清理。
-        with CancelScope(shield=True), suppress(asyncio.CancelledError):
-            await self._task
-
     async def _emit(self, event: str, **data: str | bool) -> None:
-        await self._events.put((event, {"run_id": self.id, **data}))
+        await self._send_events.send((event, {"run_id": self.id, **data}))
 
     async def _execute(
         self, sandbox: Sandbox, request: HarnessRequest, settings: Settings
@@ -81,7 +90,7 @@ class HarnessRun:
             logger.debug("Harness worker wrote to stderr (run_id=%s)", self.id)
 
         # 本地超时留出少量余量，让远端先终止命令并返回退出状态。
-        async with asyncio.timeout(RUN_TIMEOUT.total_seconds() + 5):
+        with fail_after(RUN_TIMEOUT.total_seconds() + 5):
             execution = await sandbox.commands.run(
                 [
                     "/opt/xlaunch/.venv/bin/python",
@@ -109,19 +118,20 @@ class HarnessRun:
         error = None
         stage = "sandbox_start_failed"
         try:
-            # 沙箱 TTL 为进程退出或远端清理失败提供兜底。
-            sandbox = await Sandbox.create(
-                settings.sandbox.image,
-                connection_config=ConnectionConfig(
-                    domain=settings.sandbox.domain,
-                    protocol=settings.sandbox.protocol,
-                    request_timeout=timedelta(seconds=60),
-                ),
-                timeout=timedelta(minutes=6),
-                ready_timeout=timedelta(seconds=90),
-                resource={"cpu": "1", "memory": "512Mi"},
-                metadata={"app": "xlaunch", "run-id": self.id},
-            )
+            # 创建期间遇到断连时，等待 SDK 返回沙箱实例或完成失败清理。
+            with CancelScope(shield=True):
+                sandbox = await Sandbox.create(
+                    settings.sandbox.image,
+                    connection_config=ConnectionConfig(
+                        domain=settings.sandbox.domain,
+                        protocol=settings.sandbox.protocol,
+                        request_timeout=timedelta(seconds=60),
+                    ),
+                    timeout=timedelta(minutes=6),
+                    ready_timeout=timedelta(seconds=90),
+                    resource={"cpu": "1", "memory": "512Mi"},
+                    metadata={"app": "xlaunch", "run-id": self.id},
+                )
             await self._emit("sandbox.ready")
             stage = "worker_failed"
             await self._execute(sandbox, request, settings)
@@ -137,7 +147,8 @@ class HarnessRun:
         finally:
             if sandbox is not None:
                 try:
-                    async with asyncio.timeout(15):
+                    # 断连取消运行任务后，仍给远端清理留出有限的时间。
+                    with fail_after(15, shield=True):
                         await sandbox.destroy()
                 except Exception as exc:  # noqa: BLE001 - 优先保留原始运行错误。
                     error = error or "sandbox_cleanup_failed"

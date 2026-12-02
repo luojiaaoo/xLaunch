@@ -16,12 +16,9 @@ router = APIRouter(tags=["harness"])
 async def start_harness(
     request: HarnessRequest, settings: Annotated[Settings, Depends(load_settings)]
 ) -> AsyncIterator[HarnessRun]:
-    run = HarnessRun(request, settings)
-    try:
+    # 运行上下文与请求同寿命，客户端提前断开时也会清理沙箱。
+    async with HarnessRun.start(request, settings) as run:
         yield run
-    finally:
-        # 请求依赖与响应同寿命，客户端提前断开时也会执行清理。
-        await run.close()
 
 
 @router.post("/harness", response_class=EventSourceResponse)
