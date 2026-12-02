@@ -1,0 +1,16 @@
+"""沙箱 Worker 与 Harness 服务之间的事件模型。"""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+# 服务传给路由的事件，由事件名和包含 run_id 的数据组成。
+type RunEvent = tuple[str, dict[str, str | bool]]
+
+
+class WorkerEvent(BaseModel):
+    """Worker 通过标准输出逐条发送的 JSON 事件。"""
+
+    # worker.done 是内部结束标记，服务收到后还会检查 Worker 的退出码。
+    type: Literal["text.delta", "tool.started", "tool.completed", "worker.done"]
+    data: dict[str, str | bool] = Field(default_factory=dict)
