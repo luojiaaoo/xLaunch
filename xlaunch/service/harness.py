@@ -125,6 +125,8 @@ class HarnessRun:
                     connection_config=ConnectionConfig(
                         domain=settings.sandbox.domain,
                         protocol=settings.sandbox.protocol,
+                        api_key=settings.sandbox.api_key.get_secret_value(),
+                        use_server_proxy=True,
                         request_timeout=timedelta(seconds=60),
                     ),
                     timeout=timedelta(minutes=6),

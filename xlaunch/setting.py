@@ -1,6 +1,5 @@
 """加载 Harness 模型配置和 OpenSandbox 连接参数。"""
 
-import os
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -8,7 +7,7 @@ from anyio import Path
 from async_lru import alru_cache
 from asyncer import asyncify
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -31,16 +30,11 @@ class ModelConfig(BaseModel):
 
     id: str = ""
     base_url: str = "https://api.openai.com/v1"
-    api_key_env: str = "OPENAI_API_KEY"
-    _api_key: str = PrivateAttr()
+    api_key: SecretStr = SecretStr("")
 
     def model_post_init(self, context: object) -> None:
-        # 密钥只在初始化时读取，保存在私有属性里，避免进入配置序列化。
-        self._api_key = os.getenv(self.api_key_env, "").strip()
-        if not self.id or not self._api_key:
-            raise SettingsError(
-                "Configure the model ID and its API key environment variable."
-            )
+        if not self.id or not self.api_key.get_secret_value().strip():
+            raise SettingsError("Set [model].id and [model].api_key in harness.toml.")
 
         try:
             url = urlsplit(self.base_url)
@@ -60,7 +54,7 @@ class ModelConfig(BaseModel):
         """为每次沙箱执行构造独立的模型环境变量。"""
         return {
             "OPENAI_MODEL": self.id,
-            "OPENAI_API_KEY": self._api_key,
+            "OPENAI_API_KEY": self.api_key.get_secret_value().strip(),
             "OPENAI_BASE_URL": self.base_url,
         }
 
@@ -71,8 +65,9 @@ class SandboxConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     image: str = "xlaunch-worker:local"
-    domain: str = "127.0.0.1:8090"
+    domain: str = "opensandbox:8090"
     protocol: Literal["http", "https"] = "http"
+    api_key: SecretStr = SecretStr("")
 
 
 class Settings(BaseSettings):
@@ -94,7 +89,6 @@ class Settings(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        # 配置项由 TOML 提供，密钥值按 api_key_env 从环境变量读取。
         return (TomlConfigSettingsSource(settings_cls),)
 
 

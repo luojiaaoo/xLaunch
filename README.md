@@ -4,33 +4,33 @@ xLaunch 提供一个免认证的本地开发接口 `POST /api/harness`。FastAPI
 
 沙箱内的命令行 Worker 位于 `xlaunch/harness_worker/`，通过 `python -m xlaunch.harness_worker.worker` 启动。
 
-## 本地启动
+## 使用 Docker Compose 启动
 
-首次启动前，在仓库根目录用 PowerShell 从示例创建 Harness 配置。
+xLaunch API 只允许在 Docker 容器中启动。
+
+首次启动前，在仓库根目录用 PowerShell 从示例创建本地配置。
 
 ```powershell
 Copy-Item harness.toml.example harness.toml
+Copy-Item docker/opensandbox/opensandbox.toml.example docker/opensandbox/opensandbox.toml
 ```
 
-编辑 `harness.toml`，填写 `[model].id`。使用兼容 OpenAI Chat Completions 的模型服务时，将 `[model].base_url` 改为该服务的 API 地址。模型需支持工具调用，且 API 地址需能从沙箱容器访问。
+编辑 `harness.toml`，填写 `[model].id` 和 `[model].api_key`。使用兼容 OpenAI Chat Completions 的模型服务时，将 `[model].base_url` 改为该服务的 API 地址。模型需支持工具调用，且 API 地址需能从沙箱容器访问。
 
-在仓库根目录运行以下 PowerShell 命令。需要 Docker 的 Linux 容器引擎和 uv。
+为 OpenSandbox 生成一个独立的随机 API Key，并同时填入 `harness.toml` 的 `[sandbox].api_key` 与 `docker/opensandbox/opensandbox.toml` 的 `[server].api_key`。已有 Harness 配置需将 `api_key_env` 换成 `[model]` 下的 `api_key`，并将 `[sandbox].domain` 改为 `opensandbox:8090`。
+
+在仓库根目录运行以下 PowerShell 命令。需要支持 Linux 容器的 Docker 和 Docker Compose。
 
 ```powershell
 docker build -f docker/worker/Dockerfile -t xlaunch-worker:local .
-docker compose up -d --wait
+docker compose up -d --build --wait
 # 首次启动时运行一次，创建包代理仓库。
 docker compose run --rm nexus-init
-
-$env:OPENAI_API_KEY = "<模型 API Key>"
-uv run --locked uvicorn xlaunch.app:app --host 127.0.0.1 --port 8000
 ```
 
-`[model].api_key_env` 指定存放 API Key 的环境变量名，默认是 `OPENAI_API_KEY`。
+`[sandbox]` 配置 Worker 镜像、OpenSandbox 地址和协议。xLaunch 默认连接 `opensandbox:8090`，通过 OpenSandbox 转发 Worker 请求。已有配置中的 `[sandbox].use_server_proxy` 请删除。
 
-`[sandbox]` 配置 Worker 镜像和 OpenSandbox 服务的地址、协议。省略该表时使用示例中的默认值。
-
-服务进程缓存配置 30 秒。修改 `harness.toml` 后，缓存过期后的首个请求会重新读取配置。
+Compose 将 `harness.toml` 以只读方式挂载到 xLaunch 容器中。服务进程缓存配置 30 秒。修改文件内容后，缓存过期后的首个请求会重新读取配置。
 
 另开一个终端调用接口。
 
@@ -46,7 +46,7 @@ Nexus 社区版的配置和缓存保存在 `data/nexus-data/`。初始化会创�
 - `pypi-group` 依次包含清华、南京大学、中国科大和 PyPI 官方源。
 - `npm-group` 依次包含 npmmirror、腾讯云和 npm 官方源。
 
-Compose 直接挂载 `docker/opensandbox/opensandbox.toml`。OpenSandbox 通过该文件为新沙箱设置 pip、uv 和 npm 的默认仓库。沙箱在 `xlaunch_packages` Docker 网络上通过 `nexus:8081` 访问仓库组。
+Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 从 `docker/opensandbox/opensandbox.toml` 读取网络配置，并为新沙箱设置 pip、uv 和 npm 的默认仓库。Worker 通过 `nexus:8081` 访问仓库组。
 
 ## 请求和事件
 
@@ -64,4 +64,4 @@ Compose 直接挂载 `docker/opensandbox/opensandbox.toml`。OpenSandbox 通过�
 
 客户端可按 `call_id` 关联同一次工具调用，按到达顺序拼接 `text.delta`，在收到 `run.completed` 或 `run.error` 后结束处理。`tool.completed` 的 `ok` 表示工具调用是否正常返回。浏览器可用 `fetch` 发送 POST 并读取响应流。
 
-FastAPI 和 OpenSandbox 控制端口默认在本机监听。停止 OpenSandbox 可运行 `docker compose down`。
+FastAPI 和 OpenSandbox 控制端口默认在本机监听。运行 `docker compose down` 可停止这些服务。
