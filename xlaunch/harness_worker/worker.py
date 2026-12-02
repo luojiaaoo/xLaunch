@@ -2,9 +2,7 @@
 
 import asyncio
 import os
-import tempfile
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from uuid import uuid4
 
 from agent_framework import (
@@ -14,10 +12,10 @@ from agent_framework import (
     function_middleware,
 )
 from agent_framework.openai import OpenAIChatCompletionClient
+from anyio import Path, TemporaryDirectory
 
-from xlaunch.harness import REQUEST_FILE
 from xlaunch.schema.api import HarnessRequest
-from xlaunch.schema.harness import WorkerEvent
+from xlaunch.schema.harness import REQUEST_FILE, WorkerEvent
 
 
 def emit(event: WorkerEvent) -> None:
@@ -85,12 +83,12 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
     emit(WorkerEvent(type="worker.done"))
 
 
-def main() -> None:
-    request = HarnessRequest.model_validate_json(Path(REQUEST_FILE).read_bytes())
+async def main() -> None:
+    request = HarnessRequest.model_validate_json(await Path(REQUEST_FILE).read_bytes())
     # 每次运行都有独立工作区，退出时由临时目录上下文清理。
-    with tempfile.TemporaryDirectory(prefix="xlaunch-workspace-") as workspace:
-        asyncio.run(run(request, Path(workspace)))
+    async with TemporaryDirectory(prefix="xlaunch-workspace-") as workspace:
+        await run(request, Path(workspace))
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

@@ -4,6 +4,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+# 服务先把请求写入该路径，Worker 启动后从同一路径读取。
+REQUEST_FILE = "/tmp/xlaunch-request.json"
+
 # 服务传给路由的事件，由事件名和包含 run_id 的数据组成。
 type RunEvent = tuple[str, dict[str, str | bool]]
 

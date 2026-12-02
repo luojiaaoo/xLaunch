@@ -2,6 +2,8 @@
 
 xLaunch 提供一个免认证的本地开发接口 `POST /api/harness`。FastAPI 为每次请求创建一个 OpenSandbox Docker 容器，Microsoft Agent Framework 在容器内处理提示和工作区文件。FastAPI 将运行状态、工具调用和文本增量转发为 SSE。任务结束或客户端断开后，服务会尝试销毁沙箱，沙箱也会自动过期。
 
+沙箱内的命令行 Worker 位于 `xlaunch/harness_worker/`，通过 `python -m xlaunch.harness_worker.worker` 启动。
+
 ## 本地启动
 
 首次启动前，在仓库根目录用 PowerShell 从示例创建本地配置。
@@ -20,10 +22,12 @@ docker build -t xlaunch-worker:local .
 docker compose up -d --wait
 
 $env:OPENAI_API_KEY = "<模型 API Key>"
-uv run --locked uvicorn xlaunch.api:app --host 127.0.0.1 --port 8000
+uv run --locked uvicorn xlaunch.app:app --host 127.0.0.1 --port 8000
 ```
 
 `[model].api_key_env` 指定存放 API Key 的环境变量名，默认是 `OPENAI_API_KEY`。
+
+`[sandbox]` 配置 Worker 镜像和 OpenSandbox 服务的地址、协议。省略该表时使用示例中的默认值。
 
 服务进程缓存配置 30 秒。修改 `harness.toml` 后，缓存过期后的首个请求会重新读取配置。
 

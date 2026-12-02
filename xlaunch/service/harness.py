@@ -14,9 +14,8 @@ from opensandbox.config import ConnectionConfig
 from opensandbox.models.execd import ExecutionHandlers, OutputMessage, RunCommandOpts
 from opensandbox.models.filesystem import WriteEntry
 
-from xlaunch.harness import REQUEST_FILE
 from xlaunch.schema.api import HarnessRequest
-from xlaunch.schema.harness import RunEvent, WorkerEvent
+from xlaunch.schema.harness import REQUEST_FILE, RunEvent, WorkerEvent
 from xlaunch.setting import Settings
 
 logger = logging.getLogger(__name__)
@@ -84,11 +83,16 @@ class HarnessRun:
         # 本地超时留出少量余量，让远端先终止命令并返回退出状态。
         async with asyncio.timeout(RUN_TIMEOUT.total_seconds() + 5):
             execution = await sandbox.commands.run(
-                ["/opt/xlaunch/.venv/bin/python", "-u", "-m", "xlaunch.harness.worker"],
+                [
+                    "/opt/xlaunch/.venv/bin/python",
+                    "-u",
+                    "-m",
+                    "xlaunch.harness_worker.worker",
+                ],
                 opts=RunCommandOpts(
                     working_directory="/opt/xlaunch",
                     timeout=RUN_TIMEOUT,
-                    envs=settings.model_env,
+                    envs=settings.model.worker_env(),
                 ),
                 handlers=ExecutionHandlers(
                     on_stdout=stdout, on_stderr=stderr, skip_accumulation=True
@@ -107,10 +111,10 @@ class HarnessRun:
         try:
             # 沙箱 TTL 为进程退出或远端清理失败提供兜底。
             sandbox = await Sandbox.create(
-                settings.image,
+                settings.sandbox.image,
                 connection_config=ConnectionConfig(
-                    domain=settings.sandbox_domain,
-                    protocol=settings.sandbox_protocol,
+                    domain=settings.sandbox.domain,
+                    protocol=settings.sandbox.protocol,
                     request_timeout=timedelta(seconds=60),
                 ),
                 timeout=timedelta(minutes=6),

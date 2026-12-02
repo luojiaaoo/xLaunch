@@ -6,15 +6,17 @@ requires-python = ">=3.12"
 dependencies = [
     "agent-framework-core>=1.26.0",
     "agent-framework-openai>=1.18.2",
-    "anyio>=4",
+    "anyio>=4.9",
+    "async-lru>=2.4.0",
     "fastapi>=0.165.0",
     "opensandbox>=1.3.0",
     "pydantic>=2",
+    "pydantic-settings>=2.16.3",
     "uvicorn>=0.55.0",
 ]
 
 [tool.fastapi]
-entrypoint = "xlaunch.api:app"
+entrypoint = "xlaunch.app:app"
 
 [[tool.uv.index]]
 name = "tuna"

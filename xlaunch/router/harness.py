@@ -8,13 +8,13 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from xlaunch.schema.api import HarnessRequest
 from xlaunch.service import HarnessRun
-from xlaunch.setting import Settings, get_settings
+from xlaunch.setting import Settings, load_settings
 
 router = APIRouter(tags=["harness"])
 
 
 async def start_harness(
-    request: HarnessRequest, settings: Annotated[Settings, Depends(get_settings)]
+    request: HarnessRequest, settings: Annotated[Settings, Depends(load_settings)]
 ) -> AsyncIterator[HarnessRun]:
     run = HarnessRun(request, settings)
     try:
