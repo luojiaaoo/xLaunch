@@ -3,44 +3,9 @@
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import (
-    AfterValidator,
-    BaseModel,
-    ConfigDict,
-    Field,
-    StringConstraints,
-    field_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from harness_worker.protocol import (
-    FileText,
-    WorkerRequest,
-    WorkspacePath,
-    validate_file_tree,
-)
-
-
-class SkillFiles(BaseModel):
-    """按技能目录组织的 UTF-8 文件。"""
-
-    model_config = ConfigDict(extra="forbid")
-
-    files: Annotated[
-        dict[WorkspacePath, FileText],
-        Field(min_length=1, max_length=128),
-        AfterValidator(validate_file_tree),
-    ]
-
-    @field_validator("files")
-    @classmethod
-    def require_skill_directories(cls, files: dict[str, str]) -> dict[str, str]:
-        for path in files:
-            directory, separator, _ = path.partition("/")
-            if not separator or not files.get(f"{directory}/SKILL.md", "").strip():
-                raise ValueError(
-                    "Each skill directory must contain a non-empty SKILL.md."
-                )
-        return files
+from harness_worker.protocol import WorkerRequest
 
 
 class SkillRegistration(BaseModel):

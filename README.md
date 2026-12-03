@@ -58,18 +58,16 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 
 ### 注入技能
 
-调用 `POST /api/harness/skills` 上传一批技能文件。`files` 接受 1 至 128 个 UTF-8 文本文件，以相对路径为键，单文件最多 32,768 个字符。每个技能目录须包含 `SKILL.md`，其 YAML frontmatter 需要提供与目录名一致的 `name` 和有效的 `description`。可以同时提交技能的参考资料和脚本。
+调用 `POST /api/harness/skills`，用 `multipart/form-data` 的 `file` 字段上传一个 ZIP 或单个 `SKILL.md`。ZIP 必须至少包含一个 `SKILL.md`，可以放在 ZIP 根目录或技能子目录里。参考资料和脚本放在同一个技能目录内，注入时保留相对路径。
 
-```json
-{
-  "files": {
-    "report-style/SKILL.md": "---\nname: report-style\ndescription: 为报告统一术语和标题。\n---\n# 报告规范\n参考 references/style.md。",
-    "report-style/references/style.md": "使用一句话标题。"
-  }
-}
+```powershell
+curl.exe -F "file=@report-style.zip" http://127.0.0.1:8000/api/harness/skills
+curl.exe -F "file=@SKILL.md" http://127.0.0.1:8000/api/harness/skills
 ```
 
-接口返回 HTTP 201 和 `{"skill_id":"<uuid>"}`，并将这一批文件保存到 `./data/skills/<uuid>`。在 `POST /api/harness` 的 JSON 请求体中加入 `"skill_id": "<uuid>"`，即可在本次运行中使用这批技能。Worker 将文件加载为 Agent Skills，附带脚本可通过 `run_shell` 访问。未知 UUID 返回 HTTP 404。
+每个 `SKILL.md` 都必须是 UTF-8，且以 `---` 包围的 YAML 头开头。`name` 和 `description` 都必填。`name` 使用小写字母、数字和连字符，最多 64 个字符。`description` 最多 1,024 个字符。服务以 `name` 作为注入时的技能目录名。ZIP 最多包含 128 个文件，上传大小和解压总大小上限均为 32 MiB，单个 `SKILL.md` 最大 128 KiB。
+
+校验失败返回 HTTP 422。上传成功返回 HTTP 201 和 `{"skill_id":"<uuid>"}`，原文件保存到 `./data/skills/<uuid>`。在 `POST /api/harness` 的 JSON 请求体传入 `"skill_id": "<uuid>"` 即可加载对应技能。未知 UUID 返回 HTTP 404。
 
 ### 注入 MCP 工具
 

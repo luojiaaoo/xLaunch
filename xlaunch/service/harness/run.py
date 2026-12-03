@@ -12,9 +12,10 @@ from opensandbox import Sandbox
 from opensandbox.config import ConnectionConfig
 from pydantic import JsonValue
 
-from xlaunch.schema.api import HarnessRequest, SkillFiles
+from xlaunch.schema.api import HarnessRequest
 from xlaunch.schema.harness import RunEvent
 from xlaunch.service.harness.dependencies import install_dependencies
+from xlaunch.service.harness.skills import SkillBundle
 from xlaunch.service.harness.worker import (
     ArchiveRequired,
     StructuredOutputRequired,
@@ -38,7 +39,7 @@ class HarnessRun:
         request: HarnessRequest,
         settings: Settings,
         *,
-        skills: SkillFiles | None = None,
+        skills: SkillBundle | None = None,
     ) -> AsyncIterator["HarnessRun"]:
         """开始一次运行，退出时等待任务完成沙箱清理。"""
         run = cls()
@@ -60,7 +61,7 @@ class HarnessRun:
         await self._send_events.send((event, {"run_id": self.id, **(data or {})}))
 
     async def _run(
-        self, request: HarnessRequest, settings: Settings, skills: SkillFiles | None
+        self, request: HarnessRequest, settings: Settings, skills: SkillBundle | None
     ) -> None:
         await self._emit("run.started")
         sandbox = None

@@ -46,7 +46,7 @@ WorkspacePath = Annotated[FileName, AfterValidator(validate_workspace_path)]
 ArchivePaths = Annotated[list[WorkspacePath], Field(min_length=1, max_length=128)]
 
 
-def validate_file_tree(files: dict[str, str]) -> dict[str, str]:
+def validate_file_tree[T](files: dict[str, T]) -> dict[str, T]:
     # 例如 a 和 a/b.txt 不能共存，否则写入时 a 同时充当文件和目录。
     if any(other.startswith(name + "/") for name in files for other in files):
         raise ValueError("A file name cannot also be a directory.")

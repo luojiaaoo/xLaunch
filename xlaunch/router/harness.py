@@ -4,16 +4,21 @@ from collections.abc import AsyncIterator
 from json import dumps
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from harness_worker.protocol import ArchiveName
-from xlaunch.schema.api import HarnessRequest, SkillFiles, SkillRegistration
+from xlaunch.schema.api import HarnessRequest, SkillRegistration
 from xlaunch.schema.harness import RunId
 from xlaunch.service import HarnessRun
 from xlaunch.service.harness.archives import find_archive
-from xlaunch.service.harness.skills import load_skills, save_skills
+from xlaunch.service.harness.skills import (
+    MAX_SKILL_BYTES,
+    InvalidSkillUpload,
+    load_skills,
+    save_skills,
+)
 from xlaunch.setting import Settings, load_settings
 
 router = APIRouter(tags=["harness"])
@@ -32,9 +37,20 @@ async def start_harness(
         yield run
 
 
-@router.post("/harness/skills", status_code=status.HTTP_201_CREATED)
-async def register_skills(skills: SkillFiles) -> SkillRegistration:
-    return SkillRegistration(skill_id=await save_skills(skills))
+@router.post(
+    "/harness/skills",
+    status_code=status.HTTP_201_CREATED,
+    max_body_size=MAX_SKILL_BYTES + 64 * 1024,
+)
+async def register_skills(file: Annotated[UploadFile, File()]) -> SkillRegistration:
+    content = await file.read(MAX_SKILL_BYTES + 1)
+    if len(content) > MAX_SKILL_BYTES:
+        raise HTTPException(status_code=413, detail="Skill upload exceeds 32 MiB.")
+    try:
+        skill_id = await save_skills(file.filename or "", content)
+    except InvalidSkillUpload as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return SkillRegistration(skill_id=skill_id)
 
 
 @router.post("/harness", response_class=EventSourceResponse)

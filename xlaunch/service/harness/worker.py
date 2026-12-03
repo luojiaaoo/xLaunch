@@ -20,8 +20,9 @@ from harness_worker.protocol import (
     WorkerEvent,
     WorkerRequest,
 )
-from xlaunch.schema.api import HarnessRequest, SkillFiles
+from xlaunch.schema.api import HarnessRequest
 from xlaunch.service.harness.archives import save_archive
+from xlaunch.service.harness.skills import SkillBundle
 from xlaunch.setting import ModelConfig
 
 RUN_TIMEOUT = timedelta(minutes=3)
@@ -44,7 +45,7 @@ async def execute_worker(
     *,
     run_id: str,
     emit: Callable[[str, dict[str, JsonValue]], Awaitable[None]],
-    skills: SkillFiles | None = None,
+    skills: SkillBundle | None = None,
 ) -> None:
     worker_request = WorkerRequest(
         prompt=request.prompt,
@@ -63,7 +64,7 @@ async def execute_worker(
     if skills is not None:
         entries.extend(
             WriteEntry(path=f"{SKILLS_DIR}/{path}", data=content, mode=644)
-            for path, content in skills.files.items()
+            for path, content in skills.items()
         )
     await sandbox.files.write_files(entries)
     fragments: list[str] = []
