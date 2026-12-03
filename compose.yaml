@@ -44,7 +44,7 @@ services:
       retries: 10
 
   nexus:
-    image: sonatype/nexus3:3.98.3
+    image: docker.m.daocloud.io/sonatype/nexus3:3.98.3
     ports:
       - "8081:8081"
     volumes:
