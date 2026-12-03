@@ -9,7 +9,7 @@ from opensandbox.models.execd import ExecutionHandlers, RunCommandOpts
 from pydantic import JsonValue
 
 from harness_worker.protocol import PYTHON_ENV, RUNTIME_DIR
-from xlaunch.schema.api import HarnessInit
+from xlaunch.harness.run_request import HarnessInit
 
 INIT_TIMEOUT = timedelta(minutes=3)
 

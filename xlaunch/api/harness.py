@@ -11,35 +11,44 @@ from asyncer import asyncify
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
+from pydantic import BaseModel
 
 from harness_worker.protocol import ArchiveName, validate_file_tree
-from xlaunch.schema.api import HarnessRequest, InputUpload, SkillRegistration
-from xlaunch.schema.harness import RunId
-from xlaunch.service import HarnessRun
-from xlaunch.service.auth import SystemDep
-from xlaunch.service.database import DatabaseDep
-from xlaunch.service.harness.archives import (
+from xlaunch.api.auth import SystemDep
+from xlaunch.api.database import DatabaseDep
+from xlaunch.api.downloads import (
+    archive_download,
+    input_download,
+    skill_download,
+)
+from xlaunch.db.run_records import cancel_record, create_record, record_event
+from xlaunch.harness.run_request import HarnessRequest
+from xlaunch.harness.runner import HarnessRun
+from xlaunch.identifiers import RunId
+from xlaunch.settings import Settings, load_settings
+from xlaunch.storage.run_files import (
     MAX_INPUT_BYTES,
     MAX_INPUT_FILES,
     InvalidInputUpload,
     find_inputs,
     save_inputs,
 )
-from xlaunch.service.harness.downloads import (
-    archive_download,
-    input_download,
-    skill_download,
-)
-from xlaunch.service.harness.history import cancel_record, create_record, record_event
-from xlaunch.service.harness.skills import (
+from xlaunch.storage.skills import (
     MAX_SKILL_BYTES,
     InvalidSkillUpload,
     load_skills,
     save_skills,
 )
-from xlaunch.setting import Settings, load_settings
 
 router = APIRouter(tags=["harness"])
+
+
+class InputUpload(BaseModel):
+    run_id: RunId
+
+
+class SkillRegistration(BaseModel):
+    skill_id: UUID
 
 
 async def start_harness(

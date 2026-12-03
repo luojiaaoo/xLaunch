@@ -5,11 +5,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from asyncer import asyncify
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 
-from xlaunch.api import api_router
-from xlaunch.service.database import open_database
-from xlaunch.setting import load_database_config
+from xlaunch.api.admin import router as admin_router
+from xlaunch.api.harness import router as harness_router
+from xlaunch.db.sqlite import open_database
+from xlaunch.settings import load_database_config
 
 
 @asynccontextmanager
@@ -24,6 +25,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         await asyncify(engine.dispose)()
 
+
+api_router = APIRouter(prefix="/api")
+api_router.include_router(harness_router)
+api_router.include_router(admin_router)
 
 app = FastAPI(title="xLaunch Harness", lifespan=lifespan)
 app.include_router(api_router)

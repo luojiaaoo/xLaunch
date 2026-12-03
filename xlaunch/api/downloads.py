@@ -7,8 +7,8 @@ from asyncer import asyncify
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 
-from xlaunch.service.harness.archives import find_inputs, find_output
-from xlaunch.service.harness.skills import find_skill
+from xlaunch.storage.run_files import find_inputs, find_output
+from xlaunch.storage.skills import find_skill
 
 DOWNLOAD_HEADERS = {
     "Cache-Control": "private, no-store",

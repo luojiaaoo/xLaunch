@@ -12,16 +12,18 @@ from opensandbox import Sandbox
 from opensandbox.config import ConnectionConfig
 from pydantic import JsonValue
 
-from xlaunch.schema.api import HarnessRequest
-from xlaunch.schema.harness import RunEvent
-from xlaunch.service.harness.dependencies import install_dependencies
-from xlaunch.service.harness.skills import SkillBundle
-from xlaunch.service.harness.worker import (
+from xlaunch.harness.package_install import install_dependencies
+from xlaunch.harness.run_request import HarnessRequest
+from xlaunch.harness.worker_client import (
     ArchiveRequired,
     StructuredOutputRequired,
     execute_worker,
 )
-from xlaunch.setting import Settings
+from xlaunch.settings import Settings
+from xlaunch.storage.skills import SkillBundle
+
+# 服务传给路由的事件，由事件名和包含 run_id 的数据组成。
+type RunEvent = tuple[str, dict[str, JsonValue]]
 
 
 class HarnessRun:

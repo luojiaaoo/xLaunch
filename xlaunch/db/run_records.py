@@ -7,8 +7,8 @@ from pydantic import JsonValue
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from xlaunch.schema.api import HarnessRequest
-from xlaunch.schema.database import RunRecord
+from xlaunch.db.models import RunRecord
+from xlaunch.harness.run_request import HarnessRequest
 
 
 def create_record(

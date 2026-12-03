@@ -1,4 +1,4 @@
-"""HTTP 请求和响应模型。"""
+"""Harness 运行参数和沙箱依赖声明。"""
 
 from typing import Annotated
 from uuid import UUID
@@ -6,16 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from harness_worker.protocol import RunRequest
-from xlaunch.schema.harness import RunId, UserId
-
-
-class InputUpload(BaseModel):
-    run_id: RunId
-
-
-class SkillRegistration(BaseModel):
-    skill_id: UUID
-
+from xlaunch.identifiers import RunId, UserId
 
 PythonPackage = Annotated[
     str,

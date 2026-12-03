@@ -141,7 +141,8 @@ async def _load_toml_settings[T: TomlSettings](settings_type: type[T]) -> T:
         raise HTTPException(503, str(exc)) from exc
     except ValidationError as exc:
         fields = [
-            ".".join(map(str, error["loc"])) for error in exc.errors(include_input=False)
+            ".".join(map(str, error["loc"]))
+            for error in exc.errors(include_input=False)
         ]
         logger.error("Invalid xlaunch.toml fields: {}", ", ".join(fields))
         raise HTTPException(503, "Check the configuration in xlaunch.toml.") from exc

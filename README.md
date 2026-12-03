@@ -6,6 +6,13 @@ API 服务代码位于 `xlaunch/`。沙箱运行时代码位于仓库根目录�
 
 Agent 可以使用 MAF 的 `run_shell` 在沙箱工作区异步执行 Bash 命令，并用 `file_access_*` 列目录、读写文件和搜索内容。`run_shell` 单次超时为 30 秒，返回退出码、stdout 和 stderr。
 
+API 应用和进程入口分别是 `xlaunch/app.py` 和 `xlaunch/__main__.py`，TOML 配置由 `xlaunch/settings.py` 加载。服务代码按职责组织：
+
+- `xlaunch/api/` 提供 Harness 和管理台路由、认证、请求数据库会话与下载响应。
+- `xlaunch/harness/` 定义运行参数、编排沙箱生命周期、安装依赖并与 Worker 通信。
+- `xlaunch/db/` 定义 SQLite 表、启动初始化和运行记录写入。
+- `xlaunch/storage/` 保存和查找上传附件、输出归档和技能包。
+
 ## 使用 Docker Compose 启动
 
 xLaunch API 只允许在 Docker 容器中启动。

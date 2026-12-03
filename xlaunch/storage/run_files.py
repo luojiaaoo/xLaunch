@@ -1,5 +1,6 @@
 """保存和查找 Harness 运行的输入附件与输出归档。"""
 
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from pathlib import Path, PureWindowsPath
 from shutil import copyfileobj
@@ -11,14 +12,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from anyio import CancelScope
 from anyio import Path as AsyncPath
 from asyncer import asyncify
-from opensandbox import Sandbox
 
-from harness_worker.protocol import (
-    WORKSPACE_DIR,
-    ArchiveOutput,
-    validate_workspace_path,
-)
-from xlaunch.setting import PathsConfig, load_paths_config
+from harness_worker.protocol import ArchiveOutput, validate_workspace_path
+from xlaunch.settings import PathsConfig, load_paths_config
 
 MAX_INPUT_BYTES = 32 * 1024 * 1024
 MAX_INPUT_FILES = 128
@@ -82,7 +78,11 @@ async def find_inputs(system_id: str, run_id: str) -> dict[str, Path] | None:
 
 
 async def save_output(
-    sandbox: Sandbox, system_id: str, run_id: str, files: ArchiveOutput
+    system_id: str,
+    run_id: str,
+    files: ArchiveOutput,
+    *,
+    read_file: Callable[[str], Awaitable[AsyncGenerator[bytes, None]]],
 ) -> str:
     paths = await load_paths_config()
     directory = AsyncPath(paths.archives) / system_id / run_id / "output"
@@ -93,9 +93,7 @@ async def save_output(
     try:
         with ZipFile(str(temporary), "x", compression=ZIP_DEFLATED) as archive:
             for name in dict.fromkeys(files.paths):
-                async with aclosing(
-                    await sandbox.files.read_bytes_stream(f"{WORKSPACE_DIR}/{name}")
-                ) as chunks:
+                async with aclosing(await read_file(name)) as chunks:
                     with archive.open(name, "w") as member:
                         write = asyncify(member.write)
                         async for chunk in chunks:

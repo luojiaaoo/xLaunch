@@ -21,7 +21,7 @@ from harness_worker.protocol import (
     validate_file_tree,
     validate_workspace_path,
 )
-from xlaunch.setting import load_paths_config
+from xlaunch.settings import load_paths_config
 
 MAX_SKILL_BYTES = 32 * 1024 * 1024
 MAX_SKILL_MARKDOWN_BYTES = 128 * 1024

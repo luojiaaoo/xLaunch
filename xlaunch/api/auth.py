@@ -10,10 +10,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import TypeAdapter, ValidationError
 from sqlmodel import Session
 
-from xlaunch.schema.database import System
-from xlaunch.schema.harness import SystemId
-from xlaunch.service.database import DatabaseDep
-from xlaunch.setting import AdminConfig, load_admin_config
+from xlaunch.api.database import DatabaseDep
+from xlaunch.db.models import System
+from xlaunch.identifiers import SystemId
+from xlaunch.settings import AdminConfig, load_admin_config
 
 ALGORITHM = "HS256"
 ADMIN_AUDIENCE = "xlaunch-admin"

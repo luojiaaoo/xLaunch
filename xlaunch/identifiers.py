@@ -1,15 +1,13 @@
-"""Harness 服务的运行标识和 SSE 事件类型。"""
+"""系统、用户和 Harness 运行标识的格式校验。"""
 
-from typing import Annotated, Literal
+from typing import Annotated
 
-from pydantic import AfterValidator, JsonValue, StringConstraints
+from pydantic import AfterValidator, StringConstraints
 
 RunId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 UserId = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
 ]
-RunStatus = Literal["running", "completed", "failed", "cancelled"]
-
 
 RESERVED_DIRECTORY_NAMES = {
     "con",
@@ -32,6 +30,3 @@ SystemId = Annotated[
     StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$"),
     AfterValidator(validate_system_id),
 ]
-
-# 服务传给路由的事件，由事件名和包含 run_id 的数据组成。
-type RunEvent = tuple[str, dict[str, JsonValue]]

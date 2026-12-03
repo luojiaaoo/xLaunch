@@ -1,11 +1,12 @@
 """Harness 系统和调用记录。"""
 
 from datetime import UTC, datetime
+from typing import Literal
 
 from sqlalchemy import Index, String
 from sqlmodel import JSON, Field, SQLModel
 
-from xlaunch.schema.harness import RunStatus
+RunStatus = Literal["running", "completed", "failed", "cancelled"]
 
 
 class System(SQLModel, table=True):

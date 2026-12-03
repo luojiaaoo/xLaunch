@@ -16,24 +16,24 @@ from sqlalchemy.orm import load_only
 from sqlmodel import select
 
 from harness_worker.protocol import ArchiveName
-from xlaunch.schema.database import RunRecord, System
-from xlaunch.schema.harness import RunStatus, SystemId, UserId
-from xlaunch.service.auth import (
+from xlaunch.api.auth import (
     ADMIN_COOKIE,
     ADMIN_COOKIE_PATH,
     AdminConfigDep,
     authenticate_admin,
     login_admin,
 )
-from xlaunch.service.database import SessionDep
-from xlaunch.service.harness.downloads import (
+from xlaunch.api.database import SessionDep
+from xlaunch.api.downloads import (
     DOWNLOAD_HEADERS,
     archive_download,
     input_download,
     skill_download,
 )
+from xlaunch.db.models import RunRecord, RunStatus, System
+from xlaunch.identifiers import SystemId, UserId
 
-admin_router = APIRouter(prefix="/admin", tags=["admin"])
+router = APIRouter(prefix="/admin", tags=["admin"])
 
 
 def prevent_cache(response: Response) -> None:
@@ -115,7 +115,7 @@ def get_record(record_id: RecordId, session: SessionDep) -> RunRecord:
 RecordDep = Annotated[RunRecord, Depends(get_record)]
 
 
-@admin_router.post("/login", status_code=204, dependencies=[Depends(prevent_cache)])
+@router.post("/login", status_code=204, dependencies=[Depends(prevent_cache)])
 def login(
     credentials: Credentials,
     config: AdminConfigDep,
@@ -249,4 +249,4 @@ async def download_run_skill(record: RecordDep) -> FileResponse:
     return await skill_download(record.system_id, UUID(record.skill_id))
 
 
-admin_router.include_router(protected)
+router.include_router(protected)

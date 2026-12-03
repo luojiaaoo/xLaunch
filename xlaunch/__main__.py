@@ -5,8 +5,8 @@ from pathlib import Path
 import uvicorn
 from anyio import run
 
-from xlaunch.service.database import initialize_database, open_database
-from xlaunch.setting import load_database_config
+from xlaunch.db.sqlite import initialize_database, open_database
+from xlaunch.settings import load_database_config
 
 
 def main() -> None:

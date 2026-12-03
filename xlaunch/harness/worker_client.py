@@ -1,6 +1,6 @@
 """执行沙箱内的 Worker 并转发标准输出中的事件。"""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import timedelta
 from json import dumps
 from pathlib import Path
@@ -22,10 +22,10 @@ from harness_worker.protocol import (
     WorkerEvent,
     WorkerRequest,
 )
-from xlaunch.schema.api import HarnessRequest
-from xlaunch.service.harness.archives import save_output
-from xlaunch.service.harness.skills import SkillBundle
-from xlaunch.setting import ModelConfig
+from xlaunch.harness.run_request import HarnessRequest
+from xlaunch.settings import ModelConfig
+from xlaunch.storage.run_files import save_output
+from xlaunch.storage.skills import SkillBundle
 
 RUN_TIMEOUT = timedelta(minutes=3)
 MAX_WORKER_EVENT = 8 * 1024 * 1024
@@ -93,6 +93,9 @@ async def execute_worker(
         sorted(request.archive_paths) if request.archive_paths is not None else None
     )
 
+    async def read_output(name: str) -> AsyncGenerator[bytes, None]:
+        return await sandbox.files.read_bytes_stream(f"{WORKSPACE_DIR}/{name}")
+
     async def stdout(output: OutputMessage) -> None:
         # Execd 可能把一条 JSON 拆成多块，也可能在一块里返回多条。
         nonlocal pending_size, worker_done, has_structured_output, has_archive
@@ -118,7 +121,9 @@ async def execute_worker(
                 files = ArchiveOutput.model_validate(event.data)
                 if sorted(files.paths) != expected_paths:
                     raise ArchiveRequired
-                name = await save_output(sandbox, system_id, run_id, files)
+                name = await save_output(
+                    system_id, run_id, files, read_file=read_output
+                )
                 has_archive = True
                 await emit(
                     "archive.ready",

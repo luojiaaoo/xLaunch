@@ -1,15 +1,12 @@
-"""SQLite 初始化和请求会话。"""
+"""创建 SQLite 引擎并在 API 启动前初始化数据库。"""
 
 import sqlite3
-from collections.abc import Iterator
 from pathlib import Path
-from typing import Annotated
 
-from fastapi import Depends, Request
 from sqlalchemy import URL, Engine, event, update
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import SQLModel, create_engine
 
-from xlaunch.schema.database import RunRecord
+from xlaunch.db.models import RunRecord
 
 
 def open_database(path: Path) -> Engine:
@@ -34,25 +31,12 @@ def initialize_database(engine: Engine) -> None:
         result = connection.exec_driver_sql(f"PRAGMA journal_mode = {journal_mode}")
         actual_mode = result.scalar_one()
         if actual_mode.upper() != journal_mode:
-            raise RuntimeError(f"SQLite could not switch to {journal_mode} journal mode.")
+            raise RuntimeError(
+                f"SQLite could not switch to {journal_mode} journal mode."
+            )
         SQLModel.metadata.create_all(connection)
         connection.execute(
             update(RunRecord)
             .where(RunRecord.status == "running")
             .values(status="cancelled", error="service_restarted")
         )
-
-
-def get_engine(request: Request) -> Engine:
-    return request.app.state.database
-
-
-DatabaseDep = Annotated[Engine, Depends(get_engine)]
-
-
-def get_session(engine: DatabaseDep) -> Iterator[Session]:
-    with Session(engine) as session:
-        yield session
-
-
-SessionDep = Annotated[Session, Depends(get_session, scope="function")]
