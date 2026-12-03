@@ -56,6 +56,18 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 
 `prompt` 是必填文本。`files` 可选，以相对路径为键、文本内容为值，最多 8 个文件。工作区提供目录列表、查找文件、内容搜索、读取、写入、局部替换和删除工具。每个请求有独立工作区，文件随沙箱销毁。
 
+### 上传输入附件
+
+调用 `POST /api/harness/input`，用 `multipart/form-data` 的多个 `files` 字段上传文件。单次最多上传 128 个文件，总大小最多 32 MiB。上传成功返回 HTTP 201 和 `{"run_id":"<run_id>"}`。附件原样保存在 `data/archives/<run_id>/input/`，可用 `[paths].input` 修改子目录名。
+
+```powershell
+$upload = curl.exe -fsS -F "files=@notes.txt" -F "files=@table.xlsx" http://127.0.0.1:8000/api/harness/input | ConvertFrom-Json
+@{ prompt = "用附件编写报告"; run_id = $upload.run_id } | ConvertTo-Json -Compress |
+  curl.exe -N http://127.0.0.1:8000/api/harness -H "Content-Type: application/json" --data-binary "@-"
+```
+
+在 Harness 请求中传入该 `run_id` 后，SSE 沿用同一个 ID。每次运行将附件传入新沙箱的 `/runtime/workspace`，并在提示词中列出附件路径。附件与内联 `files` 路径冲突时返回 HTTP 422，找不到对应输入目录时返回 HTTP 404。
+
 ### 注入技能
 
 调用 `POST /api/harness/skills`，用 `multipart/form-data` 的 `file` 字段上传一个 ZIP 或单个 `SKILL.md`。ZIP 必须至少包含一个 `SKILL.md`，可以放在 ZIP 根目录或技能子目录里。参考资料和脚本放在同一个技能目录内，注入时保留相对路径。
@@ -123,7 +135,7 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 }
 ```
 
-`archive_files` 接收工作区相对文件路径和以 `.zip` 结尾的文件名，支持中文文件名。Worker 检查文件是否存在，并将缺失错误反馈给 Agent 以便重试。API 通过 OpenSandbox 文件接口逐个读取已确认的文件，在宿主机的 `./data/archives/<run_id>/<filename>` 生成 ZIP，保存成功后通过 `archive.ready` 发送文件名和下载链接。单个归档的原始文件总大小和 ZIP 大小上限均为 32 MiB。下载地址 `GET /api/harness/archives/<run_id>/<filename>` 无需认证，持有完整链接即可下载。
+`archive_files` 接收工作区相对文件路径和以 `.zip` 结尾的文件名，支持中文文件名。Worker 检查文件是否存在，并将缺失错误反馈给 Agent 以便重试。API 通过 OpenSandbox 文件接口逐个读取已确认的文件，在宿主机的 `./data/archives/<run_id>/output/<filename>` 生成 ZIP，保存成功后通过 `archive.ready` 发送文件名和下载链接。同一个 `run_id` 再次产出同名 ZIP 时，新文件名会加上唯一后缀。单个归档的原始文件总大小和 ZIP 大小上限均为 32 MiB。下载地址 `GET /api/harness/archives/<run_id>/<filename>` 无需认证，持有完整链接即可下载。
 
 | SSE 事件 | `data` 字段 |
 | --- | --- |

@@ -92,6 +92,12 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         await store.write(file_name, content, overwrite=False)
 
     prompt = request.prompt
+    if request.attachments:
+        prompt += (
+            "\n\nThe user uploaded the following attachments. They are already in "
+            "the working directory at these relative paths. Use them as input for the task.\n"
+            + dumps(request.attachments, ensure_ascii=False)
+        )
     pending_outputs: dict[str, str] = {}
     if request.archive_paths is not None:
         paths = dumps(request.archive_paths, ensure_ascii=False)

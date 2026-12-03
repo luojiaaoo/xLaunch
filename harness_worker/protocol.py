@@ -109,8 +109,8 @@ class McpServer(BaseModel):
         return headers
 
 
-class WorkerRequest(BaseModel):
-    """Worker 启动时从沙箱请求文件读取的参数。"""
+class RunRequest(BaseModel):
+    """HTTP 请求和沙箱请求共享的运行参数。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -155,6 +155,12 @@ class WorkerRequest(BaseModel):
         for name in files:
             validate_workspace_path(name)
         return validate_file_tree(files)
+
+
+class WorkerRequest(RunRequest):
+    """Worker 启动时从沙箱请求文件读取的参数。"""
+
+    attachments: list[WorkspacePath] | None = None
 
 
 class ArchiveOutput(BaseModel):

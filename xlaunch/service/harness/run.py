@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 
 from anyio import CancelScope, create_memory_object_stream, fail_after
 from asyncer import create_task_group
@@ -40,12 +41,13 @@ class HarnessRun:
         *,
         run_id: str,
         skills: SkillBundle | None = None,
+        inputs: dict[str, Path] | None = None,
     ) -> AsyncIterator["HarnessRun"]:
         """开始一次运行，退出时等待任务完成沙箱清理。"""
         run = cls(run_id)
         with run._send_events, run._receive_events:
             async with create_task_group() as tasks:
-                tasks.soonify(run._run)(request, settings, skills)
+                tasks.soonify(run._run)(request, settings, skills, inputs or {})
                 try:
                     yield run
                 finally:
@@ -61,7 +63,11 @@ class HarnessRun:
         await self._send_events.send((event, {"run_id": self.id, **(data or {})}))
 
     async def _run(
-        self, request: HarnessRequest, settings: Settings, skills: SkillBundle | None
+        self,
+        request: HarnessRequest,
+        settings: Settings,
+        skills: SkillBundle | None,
+        inputs: dict[str, Path],
     ) -> None:
         await self._emit("run.started")
         sandbox = None
@@ -96,6 +102,7 @@ class HarnessRun:
                 run_id=self.id,
                 emit=self._emit,
                 skills=skills,
+                inputs=inputs,
             )
         except StructuredOutputRequired:
             error = "structured_output_required"

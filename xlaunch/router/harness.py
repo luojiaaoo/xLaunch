@@ -9,11 +9,18 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-from harness_worker.protocol import ArchiveName
-from xlaunch.schema.api import HarnessRequest, SkillRegistration
+from harness_worker.protocol import ArchiveName, validate_file_tree
+from xlaunch.schema.api import HarnessRequest, InputUpload, SkillRegistration
 from xlaunch.schema.harness import RunId
 from xlaunch.service import HarnessRun
-from xlaunch.service.harness.archives import find_archive
+from xlaunch.service.harness.archives import (
+    MAX_INPUT_BYTES,
+    MAX_INPUT_FILES,
+    InvalidInputUpload,
+    find_inputs,
+    find_output,
+    save_inputs,
+)
 from xlaunch.service.harness.skills import (
     MAX_SKILL_BYTES,
     InvalidSkillUpload,
@@ -33,10 +40,42 @@ async def start_harness(
         skills = await load_skills(request.skill_id)
         if skills is None:
             raise HTTPException(status_code=404, detail="Skill files not found")
-    run_id = uuid4().hex
+    run_id = request.run_id or uuid4().hex
+    inputs = {}
+    if request.run_id is not None:
+        inputs = await find_inputs(run_id)
+        if inputs is None:
+            raise HTTPException(status_code=404, detail="Input files not found")
+        if inputs.keys() & request.files.keys():
+            raise HTTPException(
+                status_code=422, detail="Input and inline filenames overlap."
+            )
+        try:
+            validate_file_tree({**inputs, **request.files})
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     # 运行上下文与请求同寿命，客户端提前断开时也会清理沙箱。
-    async with HarnessRun.start(request, settings, run_id=run_id, skills=skills) as run:
+    async with HarnessRun.start(
+        request, settings, run_id=run_id, skills=skills, inputs=inputs
+    ) as run:
         yield run
+
+
+@router.post(
+    "/harness/input",
+    status_code=status.HTTP_201_CREATED,
+    max_body_size=MAX_INPUT_BYTES + 256 * 1024,
+)
+async def upload_inputs(
+    files: Annotated[list[UploadFile], File(min_length=1, max_length=MAX_INPUT_FILES)],
+) -> InputUpload:
+    if sum(file.size or 0 for file in files) > MAX_INPUT_BYTES:
+        raise HTTPException(status_code=413, detail="Input upload exceeds 32 MiB.")
+    try:
+        run_id = await save_inputs([(file.filename or "", file.file) for file in files])
+    except InvalidInputUpload as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return InputUpload(run_id=run_id)
 
 
 @router.post(
@@ -66,7 +105,7 @@ async def harness(
 
 @router.get("/harness/archives/{run_id}/{filename}", response_class=FileResponse)
 async def download_archive(run_id: RunId, filename: ArchiveName) -> FileResponse:
-    path = await find_archive(run_id, filename)
+    path = await find_output(run_id, filename)
     if path is None:
         raise HTTPException(status_code=404, detail="Archive not found")
     return FileResponse(

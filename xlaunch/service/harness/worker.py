@@ -3,8 +3,10 @@
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from json import dumps
+from pathlib import Path
 from urllib.parse import quote
 
+from anyio import Path as AsyncPath
 from anyio import fail_after
 from loguru import logger
 from opensandbox import Sandbox
@@ -21,7 +23,7 @@ from harness_worker.protocol import (
     WorkerRequest,
 )
 from xlaunch.schema.api import HarnessRequest
-from xlaunch.service.harness.archives import save_archive
+from xlaunch.service.harness.archives import save_output
 from xlaunch.service.harness.skills import SkillBundle
 from xlaunch.setting import ModelConfig
 
@@ -46,6 +48,7 @@ async def execute_worker(
     run_id: str,
     emit: Callable[[str, dict[str, JsonValue]], Awaitable[None]],
     skills: SkillBundle | None = None,
+    inputs: dict[str, Path] | None = None,
 ) -> None:
     worker_request = WorkerRequest(
         prompt=request.prompt,
@@ -53,7 +56,20 @@ async def execute_worker(
         archive_paths=request.archive_paths,
         schema=request.output_schema,
         mcp=request.mcp,
+        attachments=list(inputs) if inputs else None,
     )
+    if inputs:
+        await sandbox.files.write_files(
+            [
+                WriteEntry(
+                    path=f"{WORKSPACE_DIR}/{name}",
+                    data=await AsyncPath(path).read_bytes(),
+                    mode=664,
+                    group="xlaunch-shell",
+                )
+                for name, path in inputs.items()
+            ]
+        )
     entries = [
         WriteEntry(
             path=REQUEST_FILE,
@@ -101,9 +117,8 @@ async def execute_worker(
                 files = ArchiveOutput.model_validate(event.data)
                 if sorted(files.paths) != expected_paths:
                     raise ArchiveRequired
-                await save_archive(sandbox, run_id, files)
+                name = await save_output(sandbox, run_id, files)
                 has_archive = True
-                name = files.filename
                 await emit(
                     "archive.ready",
                     {

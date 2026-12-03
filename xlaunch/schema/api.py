@@ -5,7 +5,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from harness_worker.protocol import WorkerRequest
+from harness_worker.protocol import RunRequest
+from xlaunch.schema.harness import RunId
+
+
+class InputUpload(BaseModel):
+    run_id: RunId
 
 
 class SkillRegistration(BaseModel):
@@ -52,8 +57,9 @@ class HarnessInit(BaseModel):
     npm: list[NpmPackage] = Field(default_factory=list, max_length=32)
 
 
-class HarnessRequest(WorkerRequest):
+class HarnessRequest(RunRequest):
     """运行 Harness 所需的提示词、初始文件和依赖。"""
 
     init: HarnessInit | None = None
     skill_id: UUID | None = None
+    run_id: RunId | None = None
