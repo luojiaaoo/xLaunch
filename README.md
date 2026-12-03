@@ -1,6 +1,6 @@
 # xLaunch Harness
 
-xLaunch 提供一个免认证的本地开发接口 `POST /api/harness`。FastAPI 为每次请求创建一个 OpenSandbox Docker 容器，Microsoft Agent Framework 在容器内处理提示和工作区文件。FastAPI 将运行状态、工具调用和文本增量转发为 SSE。任务结束或客户端断开后，服务会尝试销毁沙箱，沙箱也会自动过期。
+xLaunch 提供一个免认证的本地开发接口 `POST /api/harness`。FastAPI 为每次请求创建一个 OpenSandbox Docker 容器，Microsoft Agent Framework 在容器内处理提示和工作区文件。FastAPI 通过 SSE 发送运行状态、完整的思考和输出，以及工具调用和返回值。任务结束或客户端断开后，服务会尝试销毁沙箱，沙箱也会自动过期。
 
 沙箱内的命令行 Worker 位于 `xlaunch/harness_worker/`，通过 `python -m xlaunch.harness_worker.worker` 启动。
 
@@ -56,12 +56,13 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 | --- | --- |
 | `run.started` | `run_id` |
 | `sandbox.ready` | `run_id` |
-| `tool.started` | `run_id`、`call_id`、`name` |
-| `tool.completed` | `run_id`、`call_id`、`name`、`ok` |
-| `text.delta` | `run_id`、`text` |
+| `reasoning` | `run_id`、`text` |
+| `content` | `run_id`、`content` |
+| `tool.started` | `run_id`、`call_id`、`name`、`arguments`（JSON 对象） |
+| `tool.completed` | `run_id`、`call_id`、`name`、`ok`、`result`（返回文本，抛出异常时为 `null`）、可选的 `error`（异常类型） |
 | `run.completed` | `run_id` |
 | `run.error` | `run_id`、`code` |
 
-客户端可按 `call_id` 关联同一次工具调用，按到达顺序拼接 `text.delta`，在收到 `run.completed` 或 `run.error` 后结束处理。`tool.completed` 的 `ok` 表示工具调用是否正常返回。浏览器可用 `fetch` 发送 POST 并读取响应流。
+思考或正文块结束就发送，工具调用开始和结束时也各自立即发送事件。模型返回可读思考时才会发送 `reasoning`。客户端可按 `call_id` 关联同一次工具调用，在收到 `run.completed` 或 `run.error` 后结束处理。浏览器可用 `fetch` 发送 POST 并读取响应流。
 
 xLaunch API 的 `8000` 和 Nexus 管理界面的 `8081` 发布到宿主机。OpenSandbox 的 `8090` 仅在 `xlaunch` Docker 网络内使用。运行 `docker compose down` 可停止这些服务。

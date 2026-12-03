@@ -3,7 +3,6 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
-from json import JSONDecodeError, JSONDecoder
 from uuid import uuid4
 
 from anyio import CancelScope, create_memory_object_stream, fail_after
@@ -11,15 +10,12 @@ from asyncer import create_task_group
 from loguru import logger
 from opensandbox import Sandbox
 from opensandbox.config import ConnectionConfig
-from opensandbox.models.execd import ExecutionHandlers, OutputMessage, RunCommandOpts
-from opensandbox.models.filesystem import WriteEntry
+from pydantic import JsonValue
 
 from xlaunch.schema.api import HarnessRequest
-from xlaunch.schema.harness import REQUEST_FILE, RunEvent, WorkerEvent
+from xlaunch.schema.harness import RunEvent
+from xlaunch.service.harness.worker import execute_worker
 from xlaunch.setting import Settings
-
-RUN_TIMEOUT = timedelta(minutes=3)
-MAX_WORKER_EVENT = 256_000
 
 
 class HarnessRun:
@@ -51,65 +47,8 @@ class HarnessRun:
             if event[0] in {"run.completed", "run.error"}:
                 return
 
-    async def _emit(self, event: str, **data: str | bool) -> None:
-        await self._send_events.send((event, {"run_id": self.id, **data}))
-
-    async def _execute(
-        self, sandbox: Sandbox, request: HarnessRequest, settings: Settings
-    ) -> None:
-        await sandbox.files.write_files(
-            [WriteEntry(path=REQUEST_FILE, data=request.model_dump_json(), mode=600)]
-        )
-        decoder = JSONDecoder()
-        pending = ""
-        worker_done = False
-
-        async def stdout(output: OutputMessage) -> None:
-            # Execd 可能把一条 JSON 拆成多块，也可能在一块里返回多条。
-            nonlocal pending, worker_done
-            pending = (pending + output.text).lstrip()
-            while pending:
-                try:
-                    record, end = decoder.raw_decode(pending)
-                except JSONDecodeError:
-                    if len(pending) > MAX_WORKER_EVENT:
-                        raise RuntimeError("Oversized or invalid worker output")
-                    break
-                if end > MAX_WORKER_EVENT or worker_done:
-                    raise RuntimeError("Invalid worker event sequence")
-                pending = pending[end:].lstrip()
-                event = WorkerEvent.model_validate(record)
-                if event.type == "worker.done":
-                    worker_done = True
-                else:
-                    await self._emit(event.type, **event.data)
-
-        async def stderr(_: OutputMessage) -> None:
-            # Worker 诊断可能包含模型请求内容，服务日志只记录输出发生。
-            logger.debug("Harness worker wrote to stderr (run_id={})", self.id)
-
-        # 本地超时留出少量余量，让远端先终止命令并返回退出状态。
-        with fail_after(RUN_TIMEOUT.total_seconds() + 5):
-            execution = await sandbox.commands.run(
-                [
-                    "/opt/xlaunch/.venv/bin/python",
-                    "-u",
-                    "-m",
-                    "xlaunch.harness_worker.worker",
-                ],
-                opts=RunCommandOpts(
-                    working_directory="/opt/xlaunch",
-                    timeout=RUN_TIMEOUT,
-                    envs=settings.model.worker_env(),
-                ),
-                handlers=ExecutionHandlers(
-                    on_stdout=stdout, on_stderr=stderr, skip_accumulation=True
-                ),
-            )
-        if execution.exit_code != 0 or pending or not worker_done:
-            raise RuntimeError(
-                f"Worker did not complete (exit_code={execution.exit_code})"
-            )
+    async def _emit(self, event: str, data: dict[str, JsonValue] | None = None) -> None:
+        await self._send_events.send((event, {"run_id": self.id, **(data or {})}))
 
     async def _run(self, request: HarnessRequest, settings: Settings) -> None:
         await self._emit("run.started")
@@ -135,7 +74,9 @@ class HarnessRun:
                 )
             await self._emit("sandbox.ready")
             stage = "worker_failed"
-            await self._execute(sandbox, request, settings)
+            await execute_worker(
+                sandbox, request, settings.model, run_id=self.id, emit=self._emit
+            )
         except Exception as exc:  # noqa: BLE001 - 将运行失败作为事件发给客户端。
             error = stage
             logger.warning(
@@ -162,6 +103,6 @@ class HarnessRun:
 
         # 请求远端清理后再发送终态，清理失败也会通过事件报告。
         if error is not None:
-            await self._emit("run.error", code=error)
+            await self._emit("run.error", {"code": error})
         else:
             await self._emit("run.completed")
