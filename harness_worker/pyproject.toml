@@ -10,9 +10,11 @@ dependencies = [
     "anyio>=4.9",
     "asyncer>=0.0.20",
     "jsonschema>=4.26,<5",
+    "mcp>=2.2.0,<3",
     "pydantic>=2",
     "pydantic-core",
     "referencing",
+    "tenacity>=9.1.4,<10",
 ]
 
 [[tool.uv.index]]

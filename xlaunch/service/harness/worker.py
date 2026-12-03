@@ -51,11 +51,12 @@ async def execute_worker(
         files=request.files,
         archive_paths=request.archive_paths,
         schema=request.output_schema,
+        mcp=request.mcp,
     )
     entries = [
         WriteEntry(
             path=REQUEST_FILE,
-            data=worker_request.model_dump_json(by_alias=True),
+            data=worker_request.model_dump_json(by_alias=True, exclude_none=True),
             mode=600,
         )
     ]

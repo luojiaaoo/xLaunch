@@ -7,6 +7,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 from pydantic import (
     AfterValidator,
+    AnyHttpUrl,
     BaseModel,
     ConfigDict,
     Field,
@@ -52,6 +53,62 @@ def validate_file_tree(files: dict[str, str]) -> dict[str, str]:
     return files
 
 
+McpServerName = Annotated[
+    str, StringConstraints(pattern=r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
+]
+HeaderName = Annotated[
+    str,
+    StringConstraints(max_length=128, pattern=r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"),
+]
+HeaderValue = Annotated[
+    str,
+    StringConstraints(
+        max_length=8192, pattern=r"^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$"
+    ),
+]
+MCP_TRANSPORT_HEADERS = frozenset(
+    {
+        "accept",
+        "connection",
+        "content-length",
+        "content-type",
+        "host",
+        "mcp-protocol-version",
+        "mcp-session-id",
+        "transfer-encoding",
+    }
+)
+
+
+class McpServer(BaseModel):
+    """当前运行要连接的 HTTP MCP 服务。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: AnyHttpUrl
+    type: Literal["streamable-http", "sse"] = "streamable-http"
+    headers: dict[HeaderName, HeaderValue] = Field(
+        default_factory=dict, max_length=16, repr=False
+    )
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, url: AnyHttpUrl) -> AnyHttpUrl:
+        if url.username is not None or url.password is not None:
+            raise ValueError("Pass MCP credentials in headers.")
+        return url
+
+    @field_validator("headers")
+    @classmethod
+    def validate_headers(cls, headers: dict[str, str]) -> dict[str, str]:
+        names = {name.lower() for name in headers}
+        if len(names) != len(headers):
+            raise ValueError("MCP header names must be unique regardless of case.")
+        if names & MCP_TRANSPORT_HEADERS:
+            raise ValueError("MCP transport headers are managed by the client.")
+        return headers
+
+
 class WorkerRequest(BaseModel):
     """Worker 启动时从沙箱请求文件读取的参数。"""
 
@@ -68,6 +125,7 @@ class WorkerRequest(BaseModel):
     output_schema: dict[str, JsonValue] | bool | None = Field(
         default=None, alias="schema"
     )
+    mcp: Annotated[dict[McpServerName, McpServer], Field(max_length=8)] | None = None
 
     @field_validator("output_schema")
     @classmethod

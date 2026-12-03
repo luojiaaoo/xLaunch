@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from json import dumps
 from pathlib import Path as SyncPath
 from typing import Any, Literal
@@ -30,6 +31,7 @@ from harness_worker.protocol import (
     WorkerRequest,
 )
 from harness_worker.tools.control import RunControl
+from harness_worker.tools.mcp import connect_mcp_tool
 from harness_worker.tools.outputs import archive_tool, structured_output_tool
 from harness_worker.tools.shell import shell_tool
 
@@ -202,7 +204,12 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             "max_function_calls": 30,
         },
     )
-    try:
+    async with AsyncExitStack() as connections:
+        connections.push_async_callback(client.close)
+        mcp_tools = [
+            await connect_mcp_tool(connections, name, config)
+            for name, config in (request.mcp or {}).items()
+        ]
         agent = create_harness_agent(
             client,
             name="xLaunch",
@@ -233,7 +240,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             disable_mode=True,
             disable_file_memory=True,
             disable_web_search=True,
-            tools=[archive, structured_output, control.give_up, shell],
+            tools=[archive, structured_output, control.give_up, shell, *mcp_tools],
             middleware=[stream_tool_invocation],
         )
         session = agent.create_session()
@@ -271,10 +278,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 "The goal is still open. Continue from your current progress. Remaining work:\n- "
                 + "\n- ".join([*pending_outputs.values(), *pending_todos])
             )
-    finally:
-        await client.close()
-
-    # 模型客户端关闭后，通知服务端 Worker 已执行完毕。
+    # 模型和 MCP 客户端关闭后，通知服务端 Worker 已执行完毕。
     emit(WorkerEvent(type="worker.done"))
 
 

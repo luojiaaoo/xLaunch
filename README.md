@@ -71,6 +71,24 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 
 接口返回 HTTP 201 和 `{"skill_id":"<uuid>"}`，并将这一批文件保存到 `./data/skills/<uuid>`。在 `POST /api/harness` 的 JSON 请求体中加入 `"skill_id": "<uuid>"`，即可在本次运行中使用这批技能。Worker 将文件加载为 Agent Skills，附带脚本可通过 `run_shell` 访问。未知 UUID 返回 HTTP 404。
 
+### 注入 MCP 工具
+
+在 `POST /api/harness` 的请求体内直接传入 `mcp`。它按服务名称配置，最多 8 个服务。`type` 默认是 `streamable-http`。连接旧版 HTTP+SSE 服务时，设置 `"type": "sse"`，`url` 填服务的 SSE 入口（通常是 `/sse`）。两种传输都支持在 `headers` 填写 `Authorization` 或 `X-API-Key` 等认证头。
+
+```json
+{
+  "prompt": "使用 search 服务查找报告",
+  "mcp": {
+    "search": {
+      "url": "https://tools.example.com/mcp",
+      "headers": {"Authorization": "Bearer <token>"}
+    }
+  }
+}
+```
+
+Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agent 提供工具。MCP 配置和认证头随本次运行传入沙箱，Worker 读取启动文件后会删除该文件。
+
 ### 运行参数
 
 可在请求体中传入 `init`，让沙箱在启动 Agent 前按 `apt`、`python`、`npm` 的顺序安装依赖。各字段都是可选的包规格数组，支持包名和版本约束。
