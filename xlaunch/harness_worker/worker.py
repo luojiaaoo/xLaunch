@@ -14,12 +14,12 @@ from agent_framework import (
     function_middleware,
 )
 from agent_framework.openai import OpenAIChatCompletionClient
-from anyio import Path, TemporaryDirectory
+from anyio import Path
 from asyncer import runnify
 from pydantic_core import to_jsonable_python
 
 from xlaunch.schema.api import HarnessRequest
-from xlaunch.schema.harness import REQUEST_FILE, WorkerEvent
+from xlaunch.schema.harness import REQUEST_FILE, WORKSPACE_DIR, WorkerEvent
 
 REASONING_FIELD = "provider_reasoning_field"
 
@@ -182,9 +182,8 @@ async def main() -> None:
         # 请求文件只用于启动，即使读取失败也尝试删除。
         await request_path.unlink(missing_ok=True)
     request = HarnessRequest.model_validate_json(request_data)
-    # 每次运行都有独立工作区，退出时由临时目录上下文清理。
-    async with TemporaryDirectory(prefix="xlaunch-workspace-") as workspace:
-        await run(request, Path(workspace))
+    # 每次请求独占一个沙箱，工作区随沙箱销毁。
+    await run(request, Path(WORKSPACE_DIR))
 
 
 if __name__ == "__main__":

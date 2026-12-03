@@ -25,3 +25,5 @@ RUN uv sync --frozen --no-dev
 
 RUN sed -i 's|^URIs: http://deb\.debian\.org/|URIs: https://mirrors.ustc.edu.cn/|' \
     /etc/apt/sources.list.d/debian.sources
+
+WORKDIR /runtime/workspace

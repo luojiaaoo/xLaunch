@@ -52,10 +52,28 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 
 `prompt` 是必填文本。`files` 可选，以相对路径为键、文本内容为值，最多 8 个文件。工作区提供目录列表、查找文件、内容搜索、读取、写入、局部替换和删除工具。每个请求有独立工作区，文件随沙箱销毁。
 
+可在请求体中传入 `init`，让沙箱在启动 Agent 前按 `apt`、`python`、`npm` 的顺序安装依赖。各字段都是可选的包规格数组，支持包名和版本约束。
+
+```json
+{
+  "prompt": "读取 notes.txt 并总结",
+  "files": {"notes.txt": "初始化示例"},
+  "init": {
+    "apt": ["jq"],
+    "python": ["requests==2.32.5"],
+    "npm": ["lodash@4.17.21"]
+  }
+}
+```
+
+沙箱内的 Worker 代码和自身的 Python 环境位于 `/opt/xlaunch`，进程和 Agent 文件工具都在 `/runtime/workspace` 工作。APT 使用沙箱的 Debian 软件源。业务 Python wheel 安装到 `/runtime/.venv`，npm 包安装到 `/runtime/node_modules`，npm 安装期间跳过生命周期脚本。安装命令在 Worker 获得模型凭据前执行。安装失败时会发送 `run.error`，其 `code` 为 `dependencies_failed`。
+
 | SSE 事件 | `data` 字段 |
 | --- | --- |
 | `run.started` | `run_id` |
 | `sandbox.ready` | `run_id` |
+| `dependencies.started` | `run_id`、`manager`（`apt`、`python` 或 `npm`） |
+| `dependencies.completed` | `run_id`、`manager` |
 | `reasoning` | `run_id`、`text` |
 | `content` | `run_id`、`content` |
 | `tool.started` | `run_id`、`call_id`、`name`、`arguments`（JSON 对象） |

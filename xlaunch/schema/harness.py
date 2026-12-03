@@ -4,8 +4,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, JsonValue
 
-# 服务先把请求写入该路径，Worker 在启动 Agent 前读取并删除它。
-REQUEST_FILE = "/tmp/xlaunch-request.json"
+RUNTIME_DIR = "/runtime"
+WORKSPACE_DIR = f"{RUNTIME_DIR}/workspace"
+
+# 请求文件位于 Agent 工作区外，Worker 在启动 Agent 前读取并删除它。
+REQUEST_FILE = f"{RUNTIME_DIR}/request.json"
 
 # 服务传给路由的事件，由事件名和包含 run_id 的数据组成。
 type RunEvent = tuple[str, dict[str, JsonValue]]

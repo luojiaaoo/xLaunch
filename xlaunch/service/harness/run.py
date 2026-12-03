@@ -14,6 +14,7 @@ from pydantic import JsonValue
 
 from xlaunch.schema.api import HarnessRequest
 from xlaunch.schema.harness import RunEvent
+from xlaunch.service.harness.dependencies import install_dependencies
 from xlaunch.service.harness.worker import execute_worker
 from xlaunch.setting import Settings
 
@@ -67,12 +68,15 @@ class HarnessRun:
                         use_server_proxy=True,
                         request_timeout=timedelta(seconds=60),
                     ),
-                    timeout=timedelta(minutes=6),
+                    timeout=timedelta(minutes=10 if request.init else 6),
                     ready_timeout=timedelta(seconds=90),
                     resource={"cpu": "1", "memory": "512Mi"},
                     metadata={"app": "xlaunch", "run-id": self.id},
                 )
             await self._emit("sandbox.ready")
+            if request.init is not None:
+                stage = "dependencies_failed"
+                await install_dependencies(sandbox, request.init, emit=self._emit)
             stage = "worker_failed"
             await execute_worker(
                 sandbox, request, settings.model, run_id=self.id, emit=self._emit

@@ -7,9 +7,48 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 FileName = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 FileText = Annotated[str, StringConstraints(max_length=32_768)]
 
+PythonPackage = Annotated[
+    str,
+    StringConstraints(
+        max_length=256,
+        pattern=(
+            r"^[A-Za-z0-9][A-Za-z0-9._-]*(?:\[[A-Za-z0-9._,-]+\])?"
+            r"(?: *(?:===|==|~=|!=|<=|>=|<|>) *[A-Za-z0-9.*+!_-]+"
+            r"(?: *, *(?:===|==|~=|!=|<=|>=|<|>) *[A-Za-z0-9.*+!_-]+)*)?$"
+        ),
+    ),
+]
+AptPackage = Annotated[
+    str,
+    StringConstraints(
+        max_length=256,
+        pattern=r"^[a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?(?:=[A-Za-z0-9.+:~_-]+)?$",
+    ),
+]
+NpmPackage = Annotated[
+    str,
+    StringConstraints(
+        max_length=256,
+        pattern=(
+            r"^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*"
+            r"(?:@[A-Za-z0-9*^~<>=][A-Za-z0-9.*+^~<>=| _-]*)?$"
+        ),
+    ),
+]
+
+
+class HarnessInit(BaseModel):
+    """在当前沙箱中预装的依赖。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    apt: list[AptPackage] = Field(default_factory=list, max_length=32)
+    python: list[PythonPackage] = Field(default_factory=list, max_length=32)
+    npm: list[NpmPackage] = Field(default_factory=list, max_length=32)
+
 
 class HarnessRequest(BaseModel):
-    """运行 Harness 所需的提示词和可选的工作区初始文件。"""
+    """运行 Harness 所需的提示词、初始文件和依赖。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -17,6 +56,7 @@ class HarnessRequest(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16_000)
     ]
     files: dict[FileName, FileText] = Field(default_factory=dict, max_length=8)
+    init: HarnessInit | None = None
 
     @field_validator("files")
     @classmethod
