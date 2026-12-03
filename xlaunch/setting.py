@@ -14,6 +14,7 @@ from pydantic_settings import (
     SettingsConfigDict,
     TomlConfigSettingsSource,
 )
+from loguru import logger
 
 HARNESS_CONFIG_FILE = "harness.toml"
 SETTINGS_TTL_SECONDS = 30
@@ -104,6 +105,8 @@ async def load_settings() -> Settings:
             503, "Create harness.toml in the working directory."
         ) from exc
     except SettingsError as exc:
+        logger.exception("Invalid harness.toml configuration.")
         raise HTTPException(503, str(exc)) from exc
     except (OSError, ValueError) as exc:
+        logger.exception("Error occurred while loading harness.toml.")
         raise HTTPException(503, "Check the configuration in harness.toml.") from exc

@@ -1,6 +1,5 @@
 """管理一次 Harness 运行的沙箱生命周期和事件流。"""
 
-import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -9,6 +8,7 @@ from uuid import uuid4
 
 from anyio import CancelScope, create_memory_object_stream, fail_after
 from asyncer import create_task_group
+from loguru import logger
 from opensandbox import Sandbox
 from opensandbox.config import ConnectionConfig
 from opensandbox.models.execd import ExecutionHandlers, OutputMessage, RunCommandOpts
@@ -18,7 +18,6 @@ from xlaunch.schema.api import HarnessRequest
 from xlaunch.schema.harness import REQUEST_FILE, RunEvent, WorkerEvent
 from xlaunch.setting import Settings
 
-logger = logging.getLogger(__name__)
 RUN_TIMEOUT = timedelta(minutes=3)
 MAX_WORKER_EVENT = 256_000
 
@@ -87,7 +86,7 @@ class HarnessRun:
 
         async def stderr(_: OutputMessage) -> None:
             # Worker 诊断可能包含模型请求内容，服务日志只记录输出发生。
-            logger.debug("Harness worker wrote to stderr (run_id=%s)", self.id)
+            logger.debug("Harness worker wrote to stderr (run_id={})", self.id)
 
         # 本地超时留出少量余量，让远端先终止命令并返回退出状态。
         with fail_after(RUN_TIMEOUT.total_seconds() + 5):
@@ -140,7 +139,7 @@ class HarnessRun:
         except Exception as exc:  # noqa: BLE001 - 将运行失败作为事件发给客户端。
             error = stage
             logger.warning(
-                "Harness run failed (run_id=%s, stage=%s, exception=%s, request_id=%s)",
+                "Harness run failed (run_id={}, stage={}, exception={}, request_id={})",
                 self.id,
                 stage,
                 type(exc).__name__,
@@ -155,7 +154,7 @@ class HarnessRun:
                 except Exception as exc:  # noqa: BLE001 - 优先保留原始运行错误。
                     error = error or "sandbox_cleanup_failed"
                     logger.warning(
-                        "Sandbox cleanup failed (run_id=%s, sandbox_id=%s, exception=%s)",
+                        "Sandbox cleanup failed (run_id={}, sandbox_id={}, exception={})",
                         self.id,
                         sandbox.id,
                         type(exc).__name__,
