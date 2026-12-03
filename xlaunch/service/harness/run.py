@@ -3,7 +3,6 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
-from uuid import uuid4
 
 from anyio import CancelScope, create_memory_object_stream, fail_after
 from asyncer import create_task_group
@@ -25,8 +24,8 @@ from xlaunch.setting import Settings
 
 
 class HarnessRun:
-    def __init__(self) -> None:
-        self.id = uuid4().hex
+    def __init__(self, run_id: str) -> None:
+        self.id = run_id
         # 客户端读取较慢时暂停接收更多事件，限制内存中的待发送队列。
         self._send_events, self._receive_events = create_memory_object_stream[RunEvent](
             32
@@ -39,10 +38,11 @@ class HarnessRun:
         request: HarnessRequest,
         settings: Settings,
         *,
+        run_id: str,
         skills: SkillBundle | None = None,
     ) -> AsyncIterator["HarnessRun"]:
         """开始一次运行，退出时等待任务完成沙箱清理。"""
-        run = cls()
+        run = cls(run_id)
         with run._send_events, run._receive_events:
             async with create_task_group() as tasks:
                 tasks.soonify(run._run)(request, settings, skills)

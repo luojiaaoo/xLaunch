@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from json import dumps
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
@@ -32,8 +33,9 @@ async def start_harness(
         skills = await load_skills(request.skill_id)
         if skills is None:
             raise HTTPException(status_code=404, detail="Skill files not found")
+    run_id = uuid4().hex
     # 运行上下文与请求同寿命，客户端提前断开时也会清理沙箱。
-    async with HarnessRun.start(request, settings, skills=skills) as run:
+    async with HarnessRun.start(request, settings, run_id=run_id, skills=skills) as run:
         yield run
 
 
