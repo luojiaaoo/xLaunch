@@ -1,4 +1,4 @@
-"""在沙箱内运行 MAF，并将完整的模型内容和工具事件写入标准输出。"""
+"""在沙箱内推进任务目标，并通过标准输出发送模型内容和交付事件。"""
 
 import os
 from collections.abc import Awaitable, Callable
@@ -11,8 +11,11 @@ from agent_framework import (
     FileSystemAgentFileStore,
     FunctionInvocationContext,
     Message,
+    MiddlewareTermination,
+    TodoProvider,
     create_harness_agent,
     function_middleware,
+    tool,
 )
 from agent_framework.openai import OpenAIChatCompletionClient
 from anyio import Path
@@ -80,19 +83,22 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
         await store.write(file_name, content, overwrite=False)
 
     prompt = request.prompt
+    pending_outputs: dict[str, str] = {}
     if request.archive_paths is not None:
+        paths = dumps(request.archive_paths, ensure_ascii=False)
+        pending_outputs["output.archive"] = f"Archive the requested files: {paths}"
         prompt += (
             "\n\nBefore finishing, you must call archive_files successfully. Pass exactly "
             "the following workspace-relative paths in a single call. The order may vary. "
             "The tool rejects missing files and any added, omitted, or repeated path. "
-            "If it reports an error, check the files and retry.\n"
-            + dumps(request.archive_paths, ensure_ascii=False)
+            "If it reports an error, check the files and retry.\n" + paths
         )
     else:
         prompt += (
             "\n\nThe user has not requested file artifacts. Do not call archive_files."
         )
     if request.output_schema is not None:
+        pending_outputs["output.structured"] = "Submit valid structured output."
         prompt += (
             "\n\nAfter completing the task and any requested archives, you must call "
             "output_structured_data using its native JSON arguments. Submit a value "
@@ -102,11 +108,26 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
 
     block_type: Literal["reasoning", "content"] | None = None
     block_parts: list[str] = []
+
+    def emit_output(event: WorkerEvent) -> None:
+        emit(event)
+        pending_outputs.pop(event.type, None)
+
     archive = archive_tool(
-        SyncPath(workspace), emit, archive_paths=request.archive_paths
+        SyncPath(workspace), emit_output, archive_paths=request.archive_paths
     )
-    structured_output = structured_output_tool(request.output_schema, emit)
-    output_tool_names = {archive.name, structured_output.name}
+    structured_output = structured_output_tool(request.output_schema, emit_output)
+    todos = TodoProvider()
+    goal_abandoned = False
+
+    @tool
+    async def give_up() -> str:
+        """End the run when progress is blocked and the goal cannot be fulfilled."""
+        nonlocal goal_abandoned
+        goal_abandoned = True
+        return "Goal abandoned."
+
+    private_tools = {archive.name, structured_output.name, give_up.name}
 
     def flush_model_block() -> None:
         nonlocal block_type
@@ -121,12 +142,17 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
         context: FunctionInvocationContext, call_next: Callable[[], Awaitable[None]]
     ) -> None:
         flush_model_block()
-        if context.function.name in output_tool_names:
-            # 两个输出工具都在校验成功后单独通知 API。
+        if goal_abandoned:
+            context.result = "The goal has already been abandoned."
+            return
+        name = context.function.name
+        if name in private_tools or name.startswith("todos_"):
             await call_next()
+            if name == give_up.name and goal_abandoned:
+                raise MiddlewareTermination("Goal abandoned.")
             return
         call_id = context.metadata["call_id"]
-        data = {"call_id": call_id, "name": context.function.name}
+        data = {"call_id": call_id, "name": name}
         arguments = to_jsonable_python(context.arguments)
         emit(WorkerEvent(type="tool.started", data={**data, "arguments": arguments}))
         try:
@@ -171,6 +197,11 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
                 "Complete the user's task. Use the workspace tools to inspect and edit "
                 "files when helpful. Workspace paths are relative. Summarize what you did. "
                 "Refer to archives by filename. The client receives their download links separately."
+                "\n\nTrack the requirements of multi-step tasks with the todo tools. Verify the "
+                "original request, finish the open todos, and submit all required outputs. "
+                "If a blocker prevents further progress after reasonable attempts, explain "
+                "the blocker and remaining work to the user and call give_up on its own to "
+                "end the run."
                 "\n\nRun Python commands with uv from the workspace. If a skill uses python or "
                 "python3 directly, use uv run python with the same arguments. "
                 "Install Python packages with uv pip install."
@@ -179,31 +210,49 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
             file_access_store=store,
             file_access_disable_readonly_tool_approval=True,
             file_access_disable_write_tool_approval=True,
+            todo_provider=todos,
             disable_mode=True,
             disable_file_memory=True,
             disable_web_search=True,
             shell_executor=None,
-            tools=[archive, structured_output],
+            tools=[archive, structured_output, give_up],
             middleware=[stream_tool_invocation],
         )
-        async for update in agent.run(
-            prompt, stream=True, session=agent.create_session()
-        ):
-            for content in update.contents:
-                if content.type == "function_call":
+        session = agent.create_session()
+        while True:
+            async for update in agent.run(prompt, stream=True, session=session):
+                for content in update.contents:
+                    if content.type == "function_call":
+                        flush_model_block()
+                    if (
+                        content.type not in {"text_reasoning", "text"}
+                        or not content.text
+                    ):
+                        continue
+                    next_type = (
+                        "reasoning" if content.type == "text_reasoning" else "content"
+                    )
+                    if next_type != block_type:
+                        flush_model_block()
+                        block_type = next_type
+                    block_parts.append(content.text)
+                if update.finish_reason is not None:
                     flush_model_block()
-                if content.type not in {"text_reasoning", "text"} or not content.text:
-                    continue
-                next_type = (
-                    "reasoning" if content.type == "text_reasoning" else "content"
-                )
-                if next_type != block_type:
-                    flush_model_block()
-                    block_type = next_type
-                block_parts.append(content.text)
-            if update.finish_reason is not None:
-                flush_model_block()
-        flush_model_block()
+            flush_model_block()
+            if goal_abandoned or not pending_outputs:
+                break
+
+            items = await todos.store.load_items(session, source_id=todos.source_id)
+            pending_todos = [
+                f"Todo #{item.id}: {item.title}"
+                + (f" ({item.description})" if item.description else "")
+                for item in items
+                if not item.is_complete
+            ]
+            prompt = (
+                "The goal is still open. Continue from your current progress. Remaining work:\n- "
+                + "\n- ".join([*pending_outputs.values(), *pending_todos])
+            )
     finally:
         await client.close()
 

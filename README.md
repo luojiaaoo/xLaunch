@@ -105,6 +105,8 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 
 `tool.started` 和 `tool.completed` 的 `call_id` 沿用模型服务返回的工具调用 ID。`output_structured_data` 和 `archive_files` 的调用参数、返回值和校验错误只交给 Agent。客户端分别通过 `output.structured` 和 `archive.ready` 接收成功提交的结果。
 
+每轮结束后，请求所需的归档和结构化输出均已通过校验时，Worker 结束运行。未请求这两类交付物时，Worker 在本轮自然结束后退出。还有交付物缺失时，Worker 把缺项和未完成的待办交给 Agent，在同一会话中继续执行，直到交付完成、Agent 调用 `give_up` 或 Worker 达到现有的三分钟运行时限。待办操作、放弃调用和续跑提示仅在 Worker 内部流转。
+
 思考或正文块结束就发送，工具调用开始和结束时也各自立即发送事件。模型返回可读思考时才会发送 `reasoning`。客户端可按 `call_id` 关联同一次工具调用，在收到 `run.completed` 或 `run.error` 后结束处理。浏览器可用 `fetch` 发送 POST 并读取响应流。
 
 xLaunch API 的 `8000` 和 Nexus 管理界面的 `8081` 发布到宿主机。OpenSandbox 的 `8090` 仅在 `xlaunch` Docker 网络内使用。运行 `docker compose down` 可停止这些服务。
