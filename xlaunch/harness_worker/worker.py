@@ -15,14 +15,15 @@ from agent_framework import (
     TodoProvider,
     create_harness_agent,
     function_middleware,
-    tool,
 )
 from agent_framework.openai import OpenAIChatCompletionClient
 from anyio import Path
 from asyncer import runnify
 from pydantic_core import to_jsonable_python
 
-from xlaunch.harness_worker.outputs import archive_tool, structured_output_tool
+from xlaunch.harness_worker.tools.control import RunControl
+from xlaunch.harness_worker.tools.outputs import archive_tool, structured_output_tool
+from xlaunch.harness_worker.tools.shell import shell_tool
 from xlaunch.schema.api import HarnessRequest
 from xlaunch.schema.harness import REQUEST_FILE, WORKSPACE_DIR, WorkerEvent
 
@@ -117,17 +118,10 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
         SyncPath(workspace), emit_output, archive_paths=request.archive_paths
     )
     structured_output = structured_output_tool(request.output_schema, emit_output)
+    shell = shell_tool(SyncPath(workspace))
     todos = TodoProvider()
-    goal_abandoned = False
-
-    @tool
-    async def give_up() -> str:
-        """End the run when progress is blocked and the goal cannot be fulfilled."""
-        nonlocal goal_abandoned
-        goal_abandoned = True
-        return "Goal abandoned."
-
-    private_tools = {archive.name, structured_output.name, give_up.name}
+    control = RunControl()
+    private_tools = {archive.name, structured_output.name, control.give_up.name}
 
     def flush_model_block() -> None:
         nonlocal block_type
@@ -142,13 +136,13 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
         context: FunctionInvocationContext, call_next: Callable[[], Awaitable[None]]
     ) -> None:
         flush_model_block()
-        if goal_abandoned:
+        if control.abandoned:
             context.result = "The goal has already been abandoned."
             return
         name = context.function.name
         if name in private_tools or name.startswith("todos_"):
             await call_next()
-            if name == give_up.name and goal_abandoned:
+            if name == control.give_up.name and control.abandoned:
                 raise MiddlewareTermination("Goal abandoned.")
             return
         call_id = context.metadata["call_id"]
@@ -195,16 +189,20 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
             name="xLaunch",
             agent_instructions=(
                 "Complete the user's task. Use the workspace tools to inspect and edit "
-                "files when helpful. Workspace paths are relative. Summarize what you did. "
+                "files and run_shell to execute Bash commands. Workspace paths are relative. "
+                "Summarize what you did. "
                 "Refer to archives by filename. The client receives their download links separately."
                 "\n\nTrack the requirements of multi-step tasks with the todo tools. Verify the "
                 "original request, finish the open todos, and submit all required outputs. "
-                "If a blocker prevents further progress after reasonable attempts, explain "
-                "the blocker and remaining work to the user and call give_up on its own to "
-                "end the run."
+                "Keep working on missing deliverables while a reasonable approach remains. "
+                "Investigate failures, fix recoverable errors, and try viable alternatives. "
+                "Use give_up only as a last resort when a concrete blocker makes the goal "
+                "impossible to complete in this run after all reasonable recovery attempts. "
+                "Explain the blocker and remaining work to the user, then call give_up on its own."
                 "\n\nRun Python commands with uv from the workspace. If a skill uses python or "
                 "python3 directly, use uv run python with the same arguments. "
-                "Install Python packages with uv pip install."
+                "For packages needed beyond the preinstalled environment, create a workspace "
+                "virtual environment with uv venv and install into it with uv pip install."
             ),
             # 文件工具仅操作一次性工作区，当前接口可以直接执行这些工具。
             file_access_store=store,
@@ -214,8 +212,7 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
             disable_mode=True,
             disable_file_memory=True,
             disable_web_search=True,
-            shell_executor=None,
-            tools=[archive, structured_output, give_up],
+            tools=[archive, structured_output, control.give_up, shell],
             middleware=[stream_tool_invocation],
         )
         session = agent.create_session()
@@ -239,7 +236,7 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
                 if update.finish_reason is not None:
                     flush_model_block()
             flush_model_block()
-            if goal_abandoned or not pending_outputs:
+            if control.abandoned or not pending_outputs:
                 break
 
             items = await todos.store.load_items(session, source_id=todos.source_id)
@@ -261,6 +258,8 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
 
 
 async def main() -> None:
+    # 沙箱镜像为工作区设置了共享组，让 Shell 可以访问 Worker 创建的目录。
+    os.umask(0o002)
     request_path = Path(REQUEST_FILE)
     try:
         request_data = await request_path.read_bytes()

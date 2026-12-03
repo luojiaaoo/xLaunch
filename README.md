@@ -4,6 +4,8 @@ xLaunch 提供一个免认证的本地开发接口 `POST /api/harness`。FastAPI
 
 沙箱内的命令行 Worker 位于 `xlaunch/harness_worker/`，通过 `python -m xlaunch.harness_worker.worker` 启动。
 
+Agent 可以使用 MAF 的 `run_shell` 在沙箱工作区异步执行 Bash 命令，并用 `file_access_*` 列目录、读写文件和搜索内容。`run_shell` 单次超时为 30 秒，返回退出码、stdout 和 stderr。
+
 ## 使用 Docker Compose 启动
 
 xLaunch API 只允许在 Docker 容器中启动。

@@ -1,4 +1,4 @@
-"""供 Agent 提交结构化数据和归档工作区文件。"""
+"""结构化数据和工作区文件归档工具。"""
 
 from collections.abc import Callable
 from json import dumps

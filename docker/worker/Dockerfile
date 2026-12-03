@@ -26,4 +26,8 @@ RUN uv sync --frozen --no-dev
 RUN sed -i 's|^URIs: http://deb\.debian\.org/|URIs: https://mirrors.ustc.edu.cn/|' \
     /etc/apt/sources.list.d/debian.sources
 
+RUN groupadd --system xlaunch-shell \
+    && useradd --system --gid xlaunch-shell --create-home xlaunch-shell \
+    && install -d -m 2775 -g xlaunch-shell /runtime/workspace
+
 WORKDIR /runtime/workspace
