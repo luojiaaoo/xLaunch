@@ -26,4 +26,4 @@ COPY xlaunch/ ./xlaunch/
 COPY harness_worker/__init__.py harness_worker/protocol.py ./harness_worker/
 COPY --from=frontend /build/dist ./frontend/dist/
 
-CMD ["/opt/xlaunch/.venv/bin/uvicorn", "xlaunch.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["/opt/xlaunch/.venv/bin/python", "-m", "xlaunch"]

@@ -2,8 +2,7 @@
 __pycache__/
 *.py[cod]
 .env
-/harness.toml
-/xlaunch/harness.toml
+/xlaunch/xlaunch.toml
 /docker/opensandbox/opensandbox.toml
 /data/
 /frontend/dist/

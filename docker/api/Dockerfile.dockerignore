@@ -10,4 +10,4 @@
 !frontend/vite.config.js
 !frontend/src/**
 **/.venv
-**/harness.toml
+**/xlaunch.toml

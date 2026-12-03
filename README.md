@@ -13,17 +13,15 @@ xLaunch API 只允许在 Docker 容器中启动。
 首次启动前，在仓库根目录用 PowerShell 从示例创建本地配置。
 
 ```powershell
-Copy-Item xlaunch/harness.toml.example xlaunch/harness.toml
+Copy-Item xlaunch/xlaunch.toml.example xlaunch/xlaunch.toml
 Copy-Item docker/opensandbox/opensandbox.toml.example docker/opensandbox/opensandbox.toml
 ```
 
-从旧版本升级时，将仓库根目录已有的 `harness.toml` 移到 `xlaunch/`，然后按下方命令重新构建镜像。
+编辑 `xlaunch/xlaunch.toml`，填写 `[model].id` 和 `[model].api_key`。使用兼容 OpenAI Chat Completions 的模型服务时，将 `[model].base_url` 改为该服务的 API 地址。模型需支持工具调用，且 API 地址需能从沙箱容器访问。
 
-编辑 `xlaunch/harness.toml`，填写 `[model].id` 和 `[model].api_key`。使用兼容 OpenAI Chat Completions 的模型服务时，将 `[model].base_url` 改为该服务的 API 地址。模型需支持工具调用，且 API 地址需能从沙箱容器访问。
+填写 `[admin].username`、`[admin].password` 和 `[admin].jwt_secret`。所有 API worker 使用同一份管理员签名密钥，可以用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成。容器启动后访问 `http://127.0.0.1:8000/`，登录后在「系统管理」中添加系统，填写系统名称、系统 ID 和至少 32 个字符的独立随机 JWT 密钥。系统密钥保存后不会在界面回显。
 
-填写 `[admin].username` 和 `[admin].password`。API 镜像构建时会打包根目录 `frontend/` 下的 Ant Design 管理台。容器启动后访问 `http://127.0.0.1:8000/`，登录后在「系统管理」中添加系统，填写系统名称、系统 ID 和至少 32 个字符的随机 JWT 密钥。系统密钥保存后不会在界面回显。
-
-为 OpenSandbox 生成一个独立的随机 API Key，并同时填入 `xlaunch/harness.toml` 的 `[sandbox].api_key` 与 `docker/opensandbox/opensandbox.toml` 的 `[server].api_key`。已有 Harness 配置需将 `api_key_env` 换成 `[model]` 下的 `api_key`，并将 `[sandbox].domain` 改为 `opensandbox:8090`。
+为 OpenSandbox 生成一个独立的随机 API Key，并同时填入 `xlaunch/xlaunch.toml` 的 `[sandbox].api_key` 与 `docker/opensandbox/opensandbox.toml` 的 `[server].api_key`。已有 Harness 配置需将 `api_key_env` 换成 `[model]` 下的 `api_key`，并将 `[sandbox].domain` 改为 `opensandbox:8090`。
 
 在仓库根目录运行以下 PowerShell 命令。需要支持 Linux 容器的 Docker 和 Docker Compose。
 
@@ -36,7 +34,7 @@ docker compose run --rm nexus-init
 
 `[sandbox]` 配置 Worker 镜像、OpenSandbox 地址和协议。xLaunch 默认连接 `opensandbox:8090`，通过 OpenSandbox 转发 Worker 请求。已有配置中的 `[sandbox].use_server_proxy` 请删除。
 
-Compose 将 `xlaunch/harness.toml` 以只读方式挂载到 API 容器中。服务进程缓存配置 30 秒。修改文件内容后，缓存过期后的首个请求会重新读取配置。
+Compose 将 `xlaunch/xlaunch.toml` 以只读方式挂载到 API 容器中。各 API worker 缓存配置 30 秒。修改文件内容后，缓存过期后的首个请求会重新读取配置。
 
 ## 系统认证和调用历史
 
@@ -52,7 +50,9 @@ $auth = "Authorization: Bearer $env:HARNESS_JWT"
 
 在「测试案例」粘贴系统 JWT 后可以一键上传示例附件和技能，调用 XSCT 的 Streamable HTTP MCP 查询榜单，并生成结构化结果和 Markdown 报告 ZIP。页面可替换输入文件和技能包，也可编辑提示词、MCP 配置和 JSON Schema。默认调用以 `leaderboard-demo` 作为用户 ID 写入历史。
 
-SQLite 默认保存在 `./data/db/harness.sqlite3`，Compose 挂载该目录。系统密钥、调用输入和 MCP 认证头会随历史持久化。API 使用单进程，重启时将遗留的运行中记录标为已取消。管理台会话在 API 进程重启后需要重新登录。
+SQLite 默认保存在 `./data/db/harness.sqlite3`，Compose 挂载该目录。系统密钥、调用输入和 MCP 认证头会随历史持久化。API 容器运行 4 个 Uvicorn worker。容器启动时会在启动 worker 之前把上次服务遗留的运行中记录标记为已取消。管理台会话在任一 worker 上都可验证，修改管理员密码或签名密钥后需要重新登录。
+
+SQLite 3.51.3 起启用 WAL。较早的版本使用回滚日志，以避开旧版 WAL 在并发写入时的已知缺陷。
 
 附件和技能按系统存放在各自路径下的 `<system_id>/`。升级时，为历史文件选定所属系统，将已有归档目录和技能文件移动到该系统目录下，保留原 `run_id` 和技能 UUID 即可继续使用。升级前的调用没有历史记录可导入。
 

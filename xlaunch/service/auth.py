@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime, timedelta
 from hmac import compare_digest, digest
-from secrets import token_bytes
 from typing import Annotated
 
 import jwt
@@ -21,7 +20,6 @@ ADMIN_AUDIENCE = "xlaunch-admin"
 ADMIN_COOKIE = "xlaunch_admin"
 ADMIN_COOKIE_PATH = "/api/admin"
 ADMIN_SESSION = timedelta(hours=8)
-ADMIN_SIGNING_KEY = token_bytes(32)
 system_id_adapter = TypeAdapter(SystemId)
 bearer = HTTPBearer(auto_error=False)
 AdminConfigDep = Annotated[AdminConfig, Depends(load_admin_config)]
@@ -63,8 +61,11 @@ SystemDep = Annotated[str, Depends(authenticate_system)]
 
 
 def admin_key(config: AdminConfig) -> bytes:
+    # 修改密码时也让此前签发的 Cookie 失效。
     return digest(
-        ADMIN_SIGNING_KEY, config.password.get_secret_value().encode(), "sha256"
+        config.jwt_secret.get_secret_value().encode(),
+        config.password.get_secret_value().encode(),
+        "sha256",
     )
 
 

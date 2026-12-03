@@ -1,7 +1,7 @@
 [server]
 host = "0.0.0.0"
 port = 8090
-# 复制为 opensandbox.toml 后填写，与 xlaunch/harness.toml 中的 [sandbox].api_key 一致。
+# 复制为 opensandbox.toml 后填写，与 xlaunch/xlaunch.toml 中的 [sandbox].api_key 一致。
 api_key = ""
 
 [proxy]

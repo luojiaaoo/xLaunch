@@ -12,8 +12,8 @@ services:
         condition: service_healthy
     volumes:
       - type: bind
-        source: ./xlaunch/harness.toml
-        target: /opt/xlaunch/xlaunch/harness.toml
+        source: ./xlaunch/xlaunch.toml
+        target: /opt/xlaunch/xlaunch/xlaunch.toml
         read_only: true
         bind:
           create_host_path: false

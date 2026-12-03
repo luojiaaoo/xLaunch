@@ -23,3 +23,4 @@ path = "data/db/harness.sqlite3"
 [admin]
 username = "admin"
 password = "" # 设置管理台登录密码
+jwt_secret = "" # 填写独立生成的随机密钥，至少 32 个字符

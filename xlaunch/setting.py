@@ -9,7 +9,7 @@ from async_lru import alru_cache
 from asyncer import asyncify
 from fastapi import HTTPException
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -17,7 +17,7 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
-HARNESS_CONFIG_FILE = Path(__file__).with_name("harness.toml")
+CONFIG_FILE = Path(__file__).with_name("xlaunch.toml")
 SETTINGS_TTL_SECONDS = 30
 
 
@@ -26,7 +26,7 @@ class SettingsError(RuntimeError):
 
 
 class ModelConfig(BaseModel):
-    """harness.toml 中 [model] 表的结构。"""
+    """xlaunch.toml 中 [model] 表的结构。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
@@ -36,7 +36,7 @@ class ModelConfig(BaseModel):
 
     def model_post_init(self, context: object) -> None:
         if not self.id or not self.api_key.get_secret_value().strip():
-            raise SettingsError("Set [model].id and [model].api_key in harness.toml.")
+            raise SettingsError("Set [model].id and [model].api_key in xlaunch.toml.")
 
         try:
             url = urlsplit(self.base_url)
@@ -62,7 +62,7 @@ class ModelConfig(BaseModel):
 
 
 class SandboxConfig(BaseModel):
-    """harness.toml 中 [sandbox] 表的结构。"""
+    """xlaunch.toml 中 [sandbox] 表的结构。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -73,7 +73,7 @@ class SandboxConfig(BaseModel):
 
 
 class PathsConfig(BaseModel):
-    """harness.toml 中 [paths] 表的结构。"""
+    """xlaunch.toml 中 [paths] 表的结构。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -83,7 +83,7 @@ class PathsConfig(BaseModel):
 
 class TomlSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        extra="ignore", frozen=True, toml_file=HARNESS_CONFIG_FILE
+        extra="ignore", frozen=True, hide_input_in_errors=True, toml_file=CONFIG_FILE
     )
 
     @classmethod
@@ -115,6 +115,7 @@ class AdminConfig(BaseModel):
 
     username: str = Field(min_length=1, max_length=128)
     password: SecretStr = Field(min_length=1, max_length=1024)
+    jwt_secret: SecretStr = Field(min_length=32)
 
 
 class AdminSettings(TomlSettings):
@@ -128,19 +129,25 @@ class Settings(PathsSettings):
 
 async def _load_toml_settings[T: TomlSettings](settings_type: type[T]) -> T:
     try:
-        await AsyncPath(HARNESS_CONFIG_FILE).stat()
+        await AsyncPath(CONFIG_FILE).stat()
         # Pydantic 的 TOML 加载器是同步的，在工作线程中调用它。
         return await asyncify(settings_type)()
     except FileNotFoundError as exc:
         raise HTTPException(
-            503, "Create xlaunch/harness.toml from xlaunch/harness.toml.example."
+            503, "Create xlaunch/xlaunch.toml from xlaunch/xlaunch.toml.example."
         ) from exc
     except SettingsError as exc:
-        logger.exception("Invalid harness.toml configuration.")
+        logger.error("Invalid xlaunch.toml configuration: {}", exc)
         raise HTTPException(503, str(exc)) from exc
+    except ValidationError as exc:
+        fields = [
+            ".".join(map(str, error["loc"])) for error in exc.errors(include_input=False)
+        ]
+        logger.error("Invalid xlaunch.toml fields: {}", ", ".join(fields))
+        raise HTTPException(503, "Check the configuration in xlaunch.toml.") from exc
     except (OSError, ValueError) as exc:
-        logger.exception("Error occurred while loading harness.toml.")
-        raise HTTPException(503, "Check the configuration in harness.toml.") from exc
+        logger.error("Could not load xlaunch.toml: {}", type(exc).__name__)
+        raise HTTPException(503, "Check the configuration in xlaunch.toml.") from exc
 
 
 @alru_cache(maxsize=1, ttl=SETTINGS_TTL_SECONDS)
