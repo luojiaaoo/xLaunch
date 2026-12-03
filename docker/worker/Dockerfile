@@ -1,14 +1,6 @@
 FROM node:22-bookworm-slim AS node_runtime
 FROM ghcr.io/astral-sh/uv:python3.12-trixie-slim
 
-RUN --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    sed -i \
-        -e 's|http://archive.ubuntu.com/ubuntu/|https://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
-        -e 's|http://security.ubuntu.com/ubuntu/|https://mirrors.tuna.tsinghua.edu.cn/ubuntu/|g' \
-        /etc/apt/sources.list && \
-    apt-get -o Acquire::https::Verify-Peer=false update && \
-    apt-get -o Acquire::https::Verify-Peer=false install -y --no-install-recommends ca-certificates
-
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -30,3 +22,6 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY xlaunch/ ./xlaunch/
 RUN uv sync --frozen --no-dev
+
+RUN sed -i 's|^URIs: http://deb\.debian\.org/|URIs: https://mirrors.ustc.edu.cn/|' \
+    /etc/apt/sources.list.d/debian.sources
