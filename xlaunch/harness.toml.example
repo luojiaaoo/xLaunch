@@ -15,6 +15,4 @@ api_key = ""
 [paths]
 # 相对路径以 API 进程的工作目录为基准
 archives = "data/archives"
-# 每个运行归档下存放上传附件的子目录名。
-input = "input"
 skills = "data/skills"

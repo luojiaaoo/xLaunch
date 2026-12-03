@@ -50,7 +50,7 @@ def _save_inputs(paths: PathsConfig, files: list[tuple[str, BinaryIO]]) -> str:
     root.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=root) as staging:
         run = Path(staging) / run_id
-        directory = run / paths.input
+        directory = run / "input"
         directory.mkdir(parents=True)
         for name, source in files:
             with (directory / name).open("xb") as destination:
@@ -65,7 +65,7 @@ async def save_inputs(files: list[tuple[str, BinaryIO]]) -> str:
 
 
 def _find_inputs(paths: PathsConfig, run_id: str) -> dict[str, Path] | None:
-    directory = paths.archives.resolve() / run_id / paths.input
+    directory = paths.archives.resolve() / run_id / "input"
     if directory.resolve() != directory or not directory.is_dir():
         return None
     return {

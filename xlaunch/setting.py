@@ -1,7 +1,7 @@
 """加载 Harness 模型配置、OpenSandbox 连接参数和本地存储路径。"""
 
-from pathlib import Path, PureWindowsPath
-from typing import Annotated, Literal
+from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from anyio import Path as AsyncPath
@@ -9,14 +9,7 @@ from async_lru import alru_cache
 from asyncer import asyncify
 from fastapi import HTTPException
 from loguru import logger
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    SecretStr,
-    StringConstraints,
-    field_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -85,17 +78,7 @@ class PathsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     archives: Path
-    input: Annotated[
-        str, StringConstraints(max_length=255, pattern=r"^[a-zA-Z0-9_-]+$")
-    ] = "input"
     skills: Path
-
-    @field_validator("input")
-    @classmethod
-    def valid_input_directory(cls, name: str) -> str:
-        if name.casefold() == "output" or PureWindowsPath(name).is_reserved():
-            raise ValueError("The input directory name is reserved.")
-        return name
 
 
 class TomlSettings(BaseSettings):
