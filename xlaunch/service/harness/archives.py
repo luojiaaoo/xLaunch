@@ -8,9 +8,10 @@ from anyio import CancelScope, Path
 from asyncer import asyncify
 from opensandbox import Sandbox
 
-from xlaunch.schema.harness import MAX_ARCHIVE_BYTES, WORKSPACE_DIR, ArchiveOutput
+from harness_worker.protocol import WORKSPACE_DIR, ArchiveOutput
 
 ARCHIVES = Path("data/archives")
+MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 
 
 async def save_archive(sandbox: Sandbox, run_id: str, files: ArchiveOutput) -> None:

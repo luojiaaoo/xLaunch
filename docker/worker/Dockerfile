@@ -18,10 +18,9 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 WORKDIR /opt/xlaunch
-COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
-COPY xlaunch/ ./xlaunch/
-RUN uv sync --frozen --no-dev
+COPY harness_worker/pyproject.toml harness_worker/uv.lock ./harness_worker/
+RUN UV_PROJECT_ENVIRONMENT=/opt/xlaunch/.venv uv sync --project harness_worker --frozen --no-dev
+COPY harness_worker/ ./harness_worker/
 
 RUN sed -i 's|^URIs: http://deb\.debian\.org/|URIs: https://mirrors.ustc.edu.cn/|' \
     /etc/apt/sources.list.d/debian.sources

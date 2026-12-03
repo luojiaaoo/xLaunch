@@ -4,9 +4,6 @@ version = "0.1.0"
 description = "Harness SaaS service"
 requires-python = ">=3.12"
 dependencies = [
-    "agent-framework-core>=1.26.0",
-    "agent-framework-openai>=1.18.2",
-    "agent-framework-tools==1.0.0b261112",
     "anyio>=4.9",
     "async-lru>=2.4.0",
     "asyncer>=0.0.20",

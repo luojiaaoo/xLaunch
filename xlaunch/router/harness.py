@@ -4,14 +4,16 @@ from collections.abc import AsyncIterator
 from json import dumps
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-from xlaunch.schema.api import HarnessRequest
-from xlaunch.schema.harness import ArchiveName, RunId
+from harness_worker.protocol import ArchiveName
+from xlaunch.schema.api import HarnessRequest, SkillFiles, SkillRegistration
+from xlaunch.schema.harness import RunId
 from xlaunch.service import HarnessRun
 from xlaunch.service.harness.archives import find_archive
+from xlaunch.service.harness.skills import load_skills, save_skills
 from xlaunch.setting import Settings, load_settings
 
 router = APIRouter(tags=["harness"])
@@ -20,9 +22,19 @@ router = APIRouter(tags=["harness"])
 async def start_harness(
     request: HarnessRequest, settings: Annotated[Settings, Depends(load_settings)]
 ) -> AsyncIterator[HarnessRun]:
+    skills = None
+    if request.skill_id is not None:
+        skills = await load_skills(request.skill_id)
+        if skills is None:
+            raise HTTPException(status_code=404, detail="Skill files not found")
     # 运行上下文与请求同寿命，客户端提前断开时也会清理沙箱。
-    async with HarnessRun.start(request, settings) as run:
+    async with HarnessRun.start(request, settings, skills=skills) as run:
         yield run
+
+
+@router.post("/harness/skills", status_code=status.HTTP_201_CREATED)
+async def register_skills(skills: SkillFiles) -> SkillRegistration:
+    return SkillRegistration(skill_id=await save_skills(skills))
 
 
 @router.post("/harness", response_class=EventSourceResponse)

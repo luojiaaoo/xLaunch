@@ -13,9 +13,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /opt/xlaunch
 
-COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+COPY xlaunch/pyproject.toml xlaunch/uv.lock ./xlaunch/
+RUN UV_PROJECT_ENVIRONMENT=/opt/xlaunch/.venv uv sync --project xlaunch --frozen --no-dev
 COPY xlaunch/ ./xlaunch/
-RUN uv sync --frozen --no-dev
+COPY harness_worker/__init__.py harness_worker/protocol.py ./harness_worker/
 
 CMD ["/opt/xlaunch/.venv/bin/uvicorn", "xlaunch.app:app", "--host", "0.0.0.0", "--port", "8000"]

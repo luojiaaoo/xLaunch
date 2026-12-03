@@ -2,7 +2,7 @@
 
 xLaunch 提供一个免认证的本地开发接口 `POST /api/harness`。FastAPI 为每次请求创建一个 OpenSandbox Docker 容器，Microsoft Agent Framework 在容器内处理提示和工作区文件。FastAPI 通过 SSE 发送运行状态、完整的思考和输出，以及工具调用和返回值。任务结束或客户端断开后，服务会尝试销毁沙箱，沙箱也会自动过期。
 
-沙箱内的命令行 Worker 位于 `xlaunch/harness_worker/`，通过 `python -m xlaunch.harness_worker.worker` 启动。
+API 服务代码位于 `xlaunch/`。沙箱运行时代码位于仓库根目录的 `harness_worker/`，通过 `python -m harness_worker.worker` 启动。两边共用 `harness_worker/protocol.py` 中的请求模型、标准输出事件和沙箱路径，并各自维护 `pyproject.toml` 和 `uv.lock`。在仓库根目录用 `uv lock --project xlaunch` 或 `uv lock --project harness_worker` 更新对应的锁文件。
 
 Agent 可以使用 MAF 的 `run_shell` 在沙箱工作区异步执行 Bash 命令，并用 `file_access_*` 列目录、读写文件和搜索内容。`run_shell` 单次超时为 30 秒，返回退出码、stdout 和 stderr。
 
@@ -13,13 +13,15 @@ xLaunch API 只允许在 Docker 容器中启动。
 首次启动前，在仓库根目录用 PowerShell 从示例创建本地配置。
 
 ```powershell
-Copy-Item harness.toml.example harness.toml
+Copy-Item xlaunch/harness.toml.example xlaunch/harness.toml
 Copy-Item docker/opensandbox/opensandbox.toml.example docker/opensandbox/opensandbox.toml
 ```
 
-编辑 `harness.toml`，填写 `[model].id` 和 `[model].api_key`。使用兼容 OpenAI Chat Completions 的模型服务时，将 `[model].base_url` 改为该服务的 API 地址。模型需支持工具调用，且 API 地址需能从沙箱容器访问。
+从旧版本升级时，将仓库根目录已有的 `harness.toml` 移到 `xlaunch/`，然后按下方命令重新构建镜像。
 
-为 OpenSandbox 生成一个独立的随机 API Key，并同时填入 `harness.toml` 的 `[sandbox].api_key` 与 `docker/opensandbox/opensandbox.toml` 的 `[server].api_key`。已有 Harness 配置需将 `api_key_env` 换成 `[model]` 下的 `api_key`，并将 `[sandbox].domain` 改为 `opensandbox:8090`。
+编辑 `xlaunch/harness.toml`，填写 `[model].id` 和 `[model].api_key`。使用兼容 OpenAI Chat Completions 的模型服务时，将 `[model].base_url` 改为该服务的 API 地址。模型需支持工具调用，且 API 地址需能从沙箱容器访问。
+
+为 OpenSandbox 生成一个独立的随机 API Key，并同时填入 `xlaunch/harness.toml` 的 `[sandbox].api_key` 与 `docker/opensandbox/opensandbox.toml` 的 `[server].api_key`。已有 Harness 配置需将 `api_key_env` 换成 `[model]` 下的 `api_key`，并将 `[sandbox].domain` 改为 `opensandbox:8090`。
 
 在仓库根目录运行以下 PowerShell 命令。需要支持 Linux 容器的 Docker 和 Docker Compose。
 
@@ -32,7 +34,7 @@ docker compose run --rm nexus-init
 
 `[sandbox]` 配置 Worker 镜像、OpenSandbox 地址和协议。xLaunch 默认连接 `opensandbox:8090`，通过 OpenSandbox 转发 Worker 请求。已有配置中的 `[sandbox].use_server_proxy` 请删除。
 
-Compose 将 `harness.toml` 以只读方式挂载到 xLaunch 容器中。服务进程缓存配置 30 秒。修改文件内容后，缓存过期后的首个请求会重新读取配置。
+Compose 将 `xlaunch/harness.toml` 以只读方式挂载到 API 容器中。服务进程缓存配置 30 秒。修改文件内容后，缓存过期后的首个请求会重新读取配置。
 
 另开一个终端调用接口。
 
@@ -53,6 +55,23 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 ## 请求和事件
 
 `prompt` 是必填文本。`files` 可选，以相对路径为键、文本内容为值，最多 8 个文件。工作区提供目录列表、查找文件、内容搜索、读取、写入、局部替换和删除工具。每个请求有独立工作区，文件随沙箱销毁。
+
+### 注入技能
+
+调用 `POST /api/harness/skills` 上传一批技能文件。`files` 接受 1 至 128 个 UTF-8 文本文件，以相对路径为键，单文件最多 32,768 个字符。每个技能目录须包含 `SKILL.md`，其 YAML frontmatter 需要提供与目录名一致的 `name` 和有效的 `description`。可以同时提交技能的参考资料和脚本。
+
+```json
+{
+  "files": {
+    "report-style/SKILL.md": "---\nname: report-style\ndescription: 为报告统一术语和标题。\n---\n# 报告规范\n参考 references/style.md。",
+    "report-style/references/style.md": "使用一句话标题。"
+  }
+}
+```
+
+接口返回 HTTP 201 和 `{"skill_id":"<uuid>"}`，并将这一批文件保存到 `./data/skills/<uuid>`。在 `POST /api/harness` 的 JSON 请求体中加入 `"skill_id": "<uuid>"`，即可在本次运行中使用这批技能。Worker 将文件加载为 Agent Skills，附带脚本可通过 `run_shell` 访问。未知 UUID 返回 HTTP 404。
+
+### 运行参数
 
 可在请求体中传入 `init`，让沙箱在启动 Agent 前按 `apt`、`python`、`npm` 的顺序安装依赖。各字段都是可选的包规格数组，支持包名和版本约束。
 

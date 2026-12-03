@@ -12,7 +12,7 @@ from opensandbox import Sandbox
 from opensandbox.config import ConnectionConfig
 from pydantic import JsonValue
 
-from xlaunch.schema.api import HarnessRequest
+from xlaunch.schema.api import HarnessRequest, SkillFiles
 from xlaunch.schema.harness import RunEvent
 from xlaunch.service.harness.dependencies import install_dependencies
 from xlaunch.service.harness.worker import (
@@ -34,13 +34,17 @@ class HarnessRun:
     @classmethod
     @asynccontextmanager
     async def start(
-        cls, request: HarnessRequest, settings: Settings
+        cls,
+        request: HarnessRequest,
+        settings: Settings,
+        *,
+        skills: SkillFiles | None = None,
     ) -> AsyncIterator["HarnessRun"]:
         """开始一次运行，退出时等待任务完成沙箱清理。"""
         run = cls()
         with run._send_events, run._receive_events:
             async with create_task_group() as tasks:
-                tasks.soonify(run._run)(request, settings)
+                tasks.soonify(run._run)(request, settings, skills)
                 try:
                     yield run
                 finally:
@@ -55,7 +59,9 @@ class HarnessRun:
     async def _emit(self, event: str, data: dict[str, JsonValue] | None = None) -> None:
         await self._send_events.send((event, {"run_id": self.id, **(data or {})}))
 
-    async def _run(self, request: HarnessRequest, settings: Settings) -> None:
+    async def _run(
+        self, request: HarnessRequest, settings: Settings, skills: SkillFiles | None
+    ) -> None:
         await self._emit("run.started")
         sandbox = None
         error = None
@@ -83,7 +89,12 @@ class HarnessRun:
                 await install_dependencies(sandbox, request.init, emit=self._emit)
             stage = "worker_failed"
             await execute_worker(
-                sandbox, request, settings.model, run_id=self.id, emit=self._emit
+                sandbox,
+                request,
+                settings.model,
+                run_id=self.id,
+                emit=self._emit,
+                skills=skills,
             )
         except StructuredOutputRequired:
             error = "structured_output_required"

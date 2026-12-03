@@ -6,6 +6,8 @@ from pathlib import Path
 from agent_framework import FunctionTool
 from agent_framework_tools.shell import LocalShellTool
 
+from harness_worker.protocol import PYTHON_ENV
+
 
 def shell_tool(workspace: Path) -> FunctionTool:
     return LocalShellTool(
@@ -28,7 +30,7 @@ def shell_tool(workspace: Path) -> FunctionTool:
                 if name in os.environ
             },
             "HOME": "/home/xlaunch-shell",
-            "PATH": f"/runtime/.venv/bin:{os.environ.get('PATH', os.defpath)}",
+            "PATH": f"{PYTHON_ENV}/bin:{os.environ.get('PATH', os.defpath)}",
         },
         timeout=30,
         max_stdout_bytes=32 * 1024,

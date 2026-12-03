@@ -1,5 +1,5 @@
 **
-!pyproject.toml
-!uv.lock
-!xlaunch/
-!xlaunch/**/*.py
+!harness_worker/pyproject.toml
+!harness_worker/uv.lock
+!harness_worker/**/*.py
+**/.venv

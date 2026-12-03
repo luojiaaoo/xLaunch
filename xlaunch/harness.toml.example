@@ -5,7 +5,7 @@ base_url = "https://api.openai.com/v1"
 api_key = ""
 
 [sandbox]
-# Worker 镜像和 OpenSandbox 服务地址。
+# Worker 镜像及 OpenSandbox 服务地址。
 image = "xlaunch-worker:local"
 domain = "opensandbox:8090"
 protocol = "http"

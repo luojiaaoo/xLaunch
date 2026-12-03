@@ -12,13 +12,15 @@ from opensandbox.models.execd import ExecutionHandlers, OutputMessage, RunComman
 from opensandbox.models.filesystem import WriteEntry
 from pydantic import JsonValue
 
-from xlaunch.schema.api import HarnessRequest
-from xlaunch.schema.harness import (
+from harness_worker.protocol import (
     REQUEST_FILE,
+    SKILLS_DIR,
     WORKSPACE_DIR,
     ArchiveOutput,
     WorkerEvent,
+    WorkerRequest,
 )
+from xlaunch.schema.api import HarnessRequest, SkillFiles
 from xlaunch.service.harness.archives import save_archive
 from xlaunch.setting import ModelConfig
 
@@ -42,16 +44,27 @@ async def execute_worker(
     *,
     run_id: str,
     emit: Callable[[str, dict[str, JsonValue]], Awaitable[None]],
+    skills: SkillFiles | None = None,
 ) -> None:
-    await sandbox.files.write_files(
-        [
-            WriteEntry(
-                path=REQUEST_FILE,
-                data=request.model_dump_json(by_alias=True, exclude={"init"}),
-                mode=600,
-            )
-        ]
+    worker_request = WorkerRequest(
+        prompt=request.prompt,
+        files=request.files,
+        archive_paths=request.archive_paths,
+        schema=request.output_schema,
     )
+    entries = [
+        WriteEntry(
+            path=REQUEST_FILE,
+            data=worker_request.model_dump_json(by_alias=True),
+            mode=600,
+        )
+    ]
+    if skills is not None:
+        entries.extend(
+            WriteEntry(path=f"{SKILLS_DIR}/{path}", data=content, mode=644)
+            for path, content in skills.files.items()
+        )
+    await sandbox.files.write_files(entries)
     fragments: list[str] = []
     pending_size = 0
     worker_done = False
@@ -118,7 +131,7 @@ async def execute_worker(
                 "-u",
                 "-P",
                 "-m",
-                "xlaunch.harness_worker.worker",
+                "harness_worker.worker",
             ],
             opts=RunCommandOpts(
                 working_directory=WORKSPACE_DIR,

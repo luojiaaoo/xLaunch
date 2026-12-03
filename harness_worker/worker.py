@@ -12,6 +12,7 @@ from agent_framework import (
     FunctionInvocationContext,
     Message,
     MiddlewareTermination,
+    SkillsProvider,
     TodoProvider,
     create_harness_agent,
     function_middleware,
@@ -21,11 +22,16 @@ from anyio import Path
 from asyncer import runnify
 from pydantic_core import to_jsonable_python
 
-from xlaunch.harness_worker.tools.control import RunControl
-from xlaunch.harness_worker.tools.outputs import archive_tool, structured_output_tool
-from xlaunch.harness_worker.tools.shell import shell_tool
-from xlaunch.schema.api import HarnessRequest
-from xlaunch.schema.harness import REQUEST_FILE, WORKSPACE_DIR, WorkerEvent
+from harness_worker.protocol import (
+    REQUEST_FILE,
+    SKILLS_DIR,
+    WORKSPACE_DIR,
+    WorkerEvent,
+    WorkerRequest,
+)
+from harness_worker.tools.control import RunControl
+from harness_worker.tools.outputs import archive_tool, structured_output_tool
+from harness_worker.tools.shell import shell_tool
 
 REASONING_FIELD = "provider_reasoning_field"
 
@@ -77,7 +83,7 @@ def prepare_reasoning(
     return prepared
 
 
-async def run(request: HarnessRequest, workspace: Path) -> None:
+async def run(request: WorkerRequest, workspace: Path) -> None:
     # 初始文件和后续文件工具共用同一个工作区。
     store = FileSystemAgentFileStore(workspace)
     for file_name, content in request.files.items():
@@ -122,6 +128,19 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
     todos = TodoProvider()
     control = RunControl()
     private_tools = {archive.name, structured_output.name, control.give_up.name}
+    skills_provider = None
+    skill_instructions = ""
+    if await Path(SKILLS_DIR).is_dir():
+        skills_provider = SkillsProvider.from_paths(
+            SKILLS_DIR,
+            disable_load_skill_approval=True,
+            disable_read_skill_resource_approval=True,
+            script_extensions=(),
+        )
+        skill_instructions = (
+            f"\n\nSkill files are under {SKILLS_DIR}/<skill-name>. "
+            "Use run_shell with absolute paths to access skill files outside the workspace."
+        )
 
     def flush_model_block() -> None:
         nonlocal block_type
@@ -203,7 +222,9 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
                 "python3 directly, use uv run python with the same arguments. "
                 "For packages needed beyond the preinstalled environment, create a workspace "
                 "virtual environment with uv venv and install into it with uv pip install."
+                + skill_instructions
             ),
+            skills_provider=skills_provider,
             # 文件工具仅操作一次性工作区，当前接口可以直接执行这些工具。
             file_access_store=store,
             file_access_disable_readonly_tool_approval=True,
@@ -266,7 +287,7 @@ async def main() -> None:
     finally:
         # 请求文件只用于启动，即使读取失败也尝试删除。
         await request_path.unlink(missing_ok=True)
-    request = HarnessRequest.model_validate_json(request_data)
+    request = WorkerRequest.model_validate_json(request_data)
     # 每次请求独占一个沙箱，工作区随沙箱销毁。
     await run(request, Path(WORKSPACE_DIR))
 

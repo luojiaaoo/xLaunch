@@ -8,11 +8,10 @@ from opensandbox import Sandbox
 from opensandbox.models.execd import ExecutionHandlers, RunCommandOpts
 from pydantic import JsonValue
 
+from harness_worker.protocol import PYTHON_ENV, RUNTIME_DIR
 from xlaunch.schema.api import HarnessInit
-from xlaunch.schema.harness import RUNTIME_DIR
 
 INIT_TIMEOUT = timedelta(minutes=3)
-PYTHON_ENV = f"{RUNTIME_DIR}/.venv"
 
 
 async def install_dependencies(

@@ -13,8 +13,12 @@ from pydantic import Field, JsonValue
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
-from xlaunch.schema.api import FileName, validate_workspace_path
-from xlaunch.schema.harness import ArchiveName, WorkerEvent
+from harness_worker.protocol import (
+    ArchiveName,
+    FileName,
+    WorkerEvent,
+    validate_workspace_path,
+)
 
 
 def existing_workspace_files(workspace: Path, paths: list[str]) -> list[str]:

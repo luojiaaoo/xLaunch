@@ -5,7 +5,7 @@ description: 使用 opensandbox Python SDK 在应用代码中接入沙箱。适�
 
 # OpenSandbox Python SDK
 
-在 `uv.lock` 中确认项目使用的 `opensandbox` 版本，再用对应版本的文档或本地 SDK 源码确认签名和行为。首次为 FastAPI 或异步 MAF 工具接入时，使用 `Sandbox`、`SandboxManager` 和 `ConnectionConfig` 的异步接口组合。同步调用方使用 `SandboxSync`、`SandboxManagerSync` 和 `ConnectionConfigSync`。
+在 `xlaunch/uv.lock` 中确认项目使用的 `opensandbox` 版本，再用对应版本的文档或本地 SDK 源码确认签名和行为。首次为 FastAPI 或异步 MAF 工具接入时，使用 `Sandbox`、`SandboxManager` 和 `ConnectionConfig` 的异步接口组合。同步调用方使用 `SandboxSync`、`SandboxManagerSync` 和 `ConnectionConfigSync`。
 
 ## 生命周期
 

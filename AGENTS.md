@@ -23,7 +23,7 @@ uvx --python 3.12 --from 'opensandbox-cli==1.3.0' osb skills install --all-built
 
 ### Python SDK
 
-应用代码接入使用项目技能 [`opensandbox-python-sdk`](.agents/skills/opensandbox-python-sdk/SKILL.md)。该技能依据官方文档整理，并对照 `uv.lock` 中的 `opensandbox==1.3.0` 核对用法。升级 SDK 后，对照新版本的签名和生命周期行为更新技能及其示例。 [官方 Python SDK 文档](https://open-sandbox.ai/sdks/python)
+应用代码接入使用项目技能 [`opensandbox-python-sdk`](.agents/skills/opensandbox-python-sdk/SKILL.md)。该技能依据官方文档整理，并对照 `xlaunch/uv.lock` 中的 `opensandbox==1.3.0` 核对用法。升级 SDK 后，对照新版本的签名和生命周期行为更新技能及其示例。 [官方 Python SDK 文档](https://open-sandbox.ai/sdks/python)
 
 ## Microsoft Agent Framework
 

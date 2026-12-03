@@ -1,12 +1,14 @@
 """加载 Harness 模型配置和 OpenSandbox 连接参数。"""
 
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from anyio import Path
+from anyio import Path as AsyncPath
 from async_lru import alru_cache
 from asyncer import asyncify
 from fastapi import HTTPException
+from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic_settings import (
     BaseSettings,
@@ -14,9 +16,8 @@ from pydantic_settings import (
     SettingsConfigDict,
     TomlConfigSettingsSource,
 )
-from loguru import logger
 
-HARNESS_CONFIG_FILE = "harness.toml"
+HARNESS_CONFIG_FILE = Path(__file__).with_name("harness.toml")
 SETTINGS_TTL_SECONDS = 30
 
 
@@ -97,12 +98,12 @@ class Settings(BaseSettings):
 async def load_settings() -> Settings:
     """在线程中创建配置，并缓存成功加载的结果。"""
     try:
-        await Path(HARNESS_CONFIG_FILE).stat()
+        await AsyncPath(HARNESS_CONFIG_FILE).stat()
         # Pydantic 的 TOML 加载器是同步的，在工作线程中调用它。
         return await asyncify(Settings)()
     except FileNotFoundError as exc:
         raise HTTPException(
-            503, "Create harness.toml in the working directory."
+            503, "Create xlaunch/harness.toml from xlaunch/harness.toml.example."
         ) from exc
     except SettingsError as exc:
         logger.exception("Invalid harness.toml configuration.")

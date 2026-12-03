@@ -1,0 +1,21 @@
+[project]
+name = "xlaunch-harness-worker"
+version = "0.1.0"
+description = "Harness sandbox runtime"
+requires-python = ">=3.12"
+dependencies = [
+    "agent-framework-core>=1.26.0",
+    "agent-framework-openai>=1.18.2",
+    "agent-framework-tools==1.0.0b261112",
+    "anyio>=4.9",
+    "asyncer>=0.0.20",
+    "jsonschema>=4.26,<5",
+    "pydantic>=2",
+    "pydantic-core",
+    "referencing",
+]
+
+[[tool.uv.index]]
+name = "tuna"
+url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"
+explicit = true

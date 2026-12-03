@@ -12,12 +12,13 @@ services:
         condition: service_healthy
     volumes:
       - type: bind
-        source: ./harness.toml
-        target: /opt/xlaunch/harness.toml
+        source: ./xlaunch/harness.toml
+        target: /opt/xlaunch/xlaunch/harness.toml
         read_only: true
         bind:
           create_host_path: false
       - ./data/archives:/opt/xlaunch/data/archives
+      - ./data/skills:/opt/xlaunch/data/skills
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/openapi.json', timeout=2).close()"]
       interval: 3s
