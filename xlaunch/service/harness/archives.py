@@ -9,13 +9,14 @@ from asyncer import asyncify
 from opensandbox import Sandbox
 
 from harness_worker.protocol import WORKSPACE_DIR, ArchiveOutput
+from xlaunch.setting import load_paths_config
 
-ARCHIVES = Path("data/archives")
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 
 
 async def save_archive(sandbox: Sandbox, run_id: str, files: ArchiveOutput) -> None:
-    directory = ARCHIVES / run_id
+    paths = await load_paths_config()
+    directory = Path(paths.archives) / run_id
     await directory.mkdir(parents=True, exist_ok=True)
     target = directory / files.filename
     temporary = directory / f".{uuid4().hex}.part"
@@ -44,7 +45,8 @@ async def save_archive(sandbox: Sandbox, run_id: str, files: ArchiveOutput) -> N
 
 
 async def find_archive(run_id: str, filename: str) -> Path | None:
-    root = await ARCHIVES.resolve()
+    paths = await load_paths_config()
+    root = await Path(paths.archives).resolve()
     path = root / run_id / filename
     if await path.resolve() == path and await path.is_file():
         return path

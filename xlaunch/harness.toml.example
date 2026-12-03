@@ -11,3 +11,8 @@ domain = "opensandbox:8090"
 protocol = "http"
 # 与 docker/opensandbox/opensandbox.toml 中的 [server].api_key 一致。
 api_key = ""
+
+[paths]
+# 相对路径以 API 进程的工作目录为基准
+archives = "data/archives"
+skills = "data/skills"

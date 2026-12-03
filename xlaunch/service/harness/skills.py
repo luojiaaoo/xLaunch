@@ -21,8 +21,8 @@ from harness_worker.protocol import (
     validate_file_tree,
     validate_workspace_path,
 )
+from xlaunch.setting import load_paths_config
 
-SKILLS = Path("data/skills")
 MAX_SKILL_BYTES = 32 * 1024 * 1024
 MAX_SKILL_MARKDOWN_BYTES = 128 * 1024
 MAX_SKILL_FILES = 128
@@ -194,10 +194,12 @@ def read_stored_skills(content: bytes) -> SkillBundle:
 
 async def save_skills(filename: str, content: bytes) -> UUID:
     await asyncify(read_skill_upload)(filename, content)
+    paths = await load_paths_config()
+    directory = Path(paths.skills)
     skill_id = uuid4()
-    await SKILLS.mkdir(parents=True, exist_ok=True)
-    target = SKILLS / str(skill_id)
-    temporary = SKILLS / f".{skill_id}.part"
+    await directory.mkdir(parents=True, exist_ok=True)
+    target = directory / str(skill_id)
+    temporary = directory / f".{skill_id}.part"
     try:
         await temporary.write_bytes(content)
         await temporary.replace(target)
@@ -208,8 +210,9 @@ async def save_skills(filename: str, content: bytes) -> UUID:
 
 
 async def load_skills(skill_id: UUID) -> SkillBundle | None:
+    paths = await load_paths_config()
     try:
-        content = await (SKILLS / str(skill_id)).read_bytes()
+        content = await (Path(paths.skills) / str(skill_id)).read_bytes()
     except FileNotFoundError:
         return None
     return await asyncify(read_stored_skills)(content)

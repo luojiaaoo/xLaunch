@@ -1,4 +1,4 @@
-"""加载 Harness 模型配置和 OpenSandbox 连接参数。"""
+"""加载 Harness 模型配置、OpenSandbox 连接参数和本地存储路径。"""
 
 from pathlib import Path
 from typing import Literal
@@ -72,15 +72,19 @@ class SandboxConfig(BaseModel):
     api_key: SecretStr = SecretStr("")
 
 
-class Settings(BaseSettings):
-    """与 harness.toml 的顶层表一一对应。"""
+class PathsConfig(BaseModel):
+    """harness.toml 中 [paths] 表的结构。"""
 
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    archives: Path
+    skills: Path
+
+
+class TomlSettings(BaseSettings):
     model_config = SettingsConfigDict(
         extra="ignore", frozen=True, toml_file=HARNESS_CONFIG_FILE
     )
-
-    model: ModelConfig = Field(default_factory=ModelConfig)
-    sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
 
     @classmethod
     def settings_customise_sources(
@@ -94,13 +98,20 @@ class Settings(BaseSettings):
         return (TomlConfigSettingsSource(settings_cls),)
 
 
-@alru_cache(maxsize=1, ttl=SETTINGS_TTL_SECONDS)
-async def load_settings() -> Settings:
-    """在线程中创建配置，并缓存成功加载的结果。"""
+class PathsSettings(TomlSettings):
+    paths: PathsConfig
+
+
+class Settings(PathsSettings):
+    model: ModelConfig = Field(default_factory=ModelConfig)
+    sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
+
+
+async def _load_toml_settings[T: TomlSettings](settings_type: type[T]) -> T:
     try:
         await AsyncPath(HARNESS_CONFIG_FILE).stat()
         # Pydantic 的 TOML 加载器是同步的，在工作线程中调用它。
-        return await asyncify(Settings)()
+        return await asyncify(settings_type)()
     except FileNotFoundError as exc:
         raise HTTPException(
             503, "Create xlaunch/harness.toml from xlaunch/harness.toml.example."
@@ -111,3 +122,14 @@ async def load_settings() -> Settings:
     except (OSError, ValueError) as exc:
         logger.exception("Error occurred while loading harness.toml.")
         raise HTTPException(503, "Check the configuration in harness.toml.") from exc
+
+
+@alru_cache(maxsize=1, ttl=SETTINGS_TTL_SECONDS)
+async def load_settings() -> Settings:
+    return await _load_toml_settings(Settings)
+
+
+@alru_cache(maxsize=1, ttl=SETTINGS_TTL_SECONDS)
+async def load_paths_config() -> PathsConfig:
+    """存储操作可以独立于模型和沙箱配置使用。"""
+    return (await _load_toml_settings(PathsSettings)).paths
