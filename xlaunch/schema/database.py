@@ -1,1 +1,34 @@
-"""数据库表和持久化模型的归属，当前项目尚未接入持久化。"""
+"""Harness 系统和调用记录。"""
+
+from datetime import UTC, datetime
+
+from sqlalchemy import Index, String
+from sqlmodel import JSON, Field, SQLModel
+
+from xlaunch.schema.harness import RunStatus
+
+
+class System(SQLModel, table=True):
+    system_id: str = Field(primary_key=True)
+    name: str
+    jwt_secret: str
+
+
+class RunRecord(SQLModel, table=True):
+    __tablename__ = "run_record"
+    __table_args__ = (Index("ix_run_record_system_run", "system_id", "run_id"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    system_id: str = Field(foreign_key="system.system_id")
+    run_id: str
+    user_id: str | None = Field(default=None, index=True)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
+    status: RunStatus = Field(default="running", index=True, sa_type=String)
+    error: str | None = None
+    input_json: str
+    skill_id: str | None = None
+    mcp_json: str | None = None
+    input_files: list[str] = Field(default_factory=list, sa_type=JSON)
+    archives: list[str] = Field(default_factory=list, sa_type=JSON)
+    structured_output: str | None = None
+    content: str | None = None

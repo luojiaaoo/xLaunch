@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from harness_worker.protocol import RunRequest
-from xlaunch.schema.harness import RunId
+from xlaunch.schema.harness import RunId, UserId
 
 
 class InputUpload(BaseModel):
@@ -63,3 +63,4 @@ class HarnessRequest(RunRequest):
     init: HarnessInit | None = None
     skill_id: UUID | None = None
     run_id: RunId | None = None
+    user_id: UserId | None = None

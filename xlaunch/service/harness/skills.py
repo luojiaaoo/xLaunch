@@ -192,10 +192,10 @@ def read_stored_skills(content: bytes) -> SkillBundle:
     return read_skill_upload(SKILL_FILENAME, content)
 
 
-async def save_skills(filename: str, content: bytes) -> UUID:
+async def save_skills(system_id: str, filename: str, content: bytes) -> UUID:
     await asyncify(read_skill_upload)(filename, content)
     paths = await load_paths_config()
-    directory = Path(paths.skills)
+    directory = Path(paths.skills) / system_id
     skill_id = uuid4()
     await directory.mkdir(parents=True, exist_ok=True)
     target = directory / str(skill_id)
@@ -209,10 +209,16 @@ async def save_skills(filename: str, content: bytes) -> UUID:
     return skill_id
 
 
-async def load_skills(skill_id: UUID) -> SkillBundle | None:
+async def find_skill(system_id: str, skill_id: UUID) -> Path | None:
     paths = await load_paths_config()
-    try:
-        content = await (Path(paths.skills) / str(skill_id)).read_bytes()
-    except FileNotFoundError:
+    path = (await Path(paths.skills).resolve()) / system_id / str(skill_id)
+    if await path.resolve() != path or not await path.is_file():
         return None
-    return await asyncify(read_stored_skills)(content)
+    return path
+
+
+async def load_skills(system_id: str, skill_id: UUID) -> SkillBundle | None:
+    path = await find_skill(system_id, skill_id)
+    if path is None:
+        return None
+    return await asyncify(read_stored_skills)(await path.read_bytes())

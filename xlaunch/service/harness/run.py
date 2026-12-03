@@ -1,6 +1,6 @@
 """管理一次 Harness 运行的沙箱生命周期和事件流。"""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
@@ -25,8 +25,13 @@ from xlaunch.setting import Settings
 
 
 class HarnessRun:
-    def __init__(self, run_id: str) -> None:
+    def __init__(
+        self,
+        run_id: str,
+        record: Callable[[str, dict[str, JsonValue]], Awaitable[None]],
+    ) -> None:
         self.id = run_id
+        self._record = record
         # 客户端读取较慢时暂停接收更多事件，限制内存中的待发送队列。
         self._send_events, self._receive_events = create_memory_object_stream[RunEvent](
             32
@@ -39,15 +44,19 @@ class HarnessRun:
         request: HarnessRequest,
         settings: Settings,
         *,
+        system_id: str,
         run_id: str,
+        record: Callable[[str, dict[str, JsonValue]], Awaitable[None]],
         skills: SkillBundle | None = None,
         inputs: dict[str, Path] | None = None,
     ) -> AsyncIterator["HarnessRun"]:
         """开始一次运行，退出时等待任务完成沙箱清理。"""
-        run = cls(run_id)
+        run = cls(run_id, record)
         with run._send_events, run._receive_events:
             async with create_task_group() as tasks:
-                tasks.soonify(run._run)(request, settings, skills, inputs or {})
+                tasks.soonify(run._run)(
+                    request, settings, system_id, skills, inputs or {}
+                )
                 try:
                     yield run
                 finally:
@@ -60,12 +69,15 @@ class HarnessRun:
                 return
 
     async def _emit(self, event: str, data: dict[str, JsonValue] | None = None) -> None:
-        await self._send_events.send((event, {"run_id": self.id, **(data or {})}))
+        payload = {"run_id": self.id, **(data or {})}
+        await self._record(event, payload)
+        await self._send_events.send((event, payload))
 
     async def _run(
         self,
         request: HarnessRequest,
         settings: Settings,
+        system_id: str,
         skills: SkillBundle | None,
         inputs: dict[str, Path],
     ) -> None:
@@ -99,6 +111,7 @@ class HarnessRun:
                 sandbox,
                 request,
                 settings.model,
+                system_id=system_id,
                 run_id=self.id,
                 emit=self._emit,
                 skills=skills,

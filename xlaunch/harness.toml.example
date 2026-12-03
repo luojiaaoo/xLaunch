@@ -16,3 +16,10 @@ api_key = ""
 # 相对路径以 API 进程的工作目录为基准
 archives = "data/archives"
 skills = "data/skills"
+
+[database]
+path = "data/db/harness.sqlite3"
+
+[admin]
+username = "admin"
+password = "" # 设置管理台登录密码

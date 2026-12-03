@@ -19,6 +19,7 @@ services:
           create_host_path: false
       - ./data/archives:/opt/xlaunch/data/archives
       - ./data/skills:/opt/xlaunch/data/skills
+      - ./data/db:/opt/xlaunch/data/db
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/openapi.json', timeout=2).close()"]
       interval: 3s

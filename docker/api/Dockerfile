@@ -1,3 +1,10 @@
+FROM node:22-bookworm-slim AS frontend
+WORKDIR /build
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM ghcr.io/astral-sh/uv:python3.12-trixie-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -17,5 +24,6 @@ COPY xlaunch/pyproject.toml xlaunch/uv.lock ./xlaunch/
 RUN UV_PROJECT_ENVIRONMENT=/opt/xlaunch/.venv uv sync --project xlaunch --frozen --no-dev
 COPY xlaunch/ ./xlaunch/
 COPY harness_worker/__init__.py harness_worker/protocol.py ./harness_worker/
+COPY --from=frontend /build/dist ./frontend/dist/
 
 CMD ["/opt/xlaunch/.venv/bin/uvicorn", "xlaunch.app:app", "--host", "0.0.0.0", "--port", "8000"]

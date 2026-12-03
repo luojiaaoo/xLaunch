@@ -102,6 +102,25 @@ class PathsSettings(TomlSettings):
     paths: PathsConfig
 
 
+class DatabaseConfig(BaseModel):
+    path: Path = Path("data/db/harness.sqlite3")
+
+
+class DatabaseSettings(TomlSettings):
+    database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+
+
+class AdminConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    username: str = Field(min_length=1, max_length=128)
+    password: SecretStr = Field(min_length=1, max_length=1024)
+
+
+class AdminSettings(TomlSettings):
+    admin: AdminConfig
+
+
 class Settings(PathsSettings):
     model: ModelConfig = Field(default_factory=ModelConfig)
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
@@ -133,3 +152,12 @@ async def load_settings() -> Settings:
 async def load_paths_config() -> PathsConfig:
     """存储操作可以独立于模型和沙箱配置使用。"""
     return (await _load_toml_settings(PathsSettings)).paths
+
+
+@alru_cache(maxsize=1, ttl=SETTINGS_TTL_SECONDS)
+async def load_admin_config() -> AdminConfig:
+    return (await _load_toml_settings(AdminSettings)).admin
+
+
+async def load_database_config() -> DatabaseConfig:
+    return (await _load_toml_settings(DatabaseSettings)).database

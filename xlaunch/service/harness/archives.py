@@ -29,7 +29,7 @@ class InvalidInputUpload(ValueError):
     """上传文件名无效或重复。"""
 
 
-def _save_inputs(paths: PathsConfig, files: list[tuple[str, BinaryIO]]) -> str:
+def _save_inputs(root: Path, files: list[tuple[str, BinaryIO]]) -> str:
     names: set[str] = set()
     for name, _ in files:
         if (
@@ -46,7 +46,6 @@ def _save_inputs(paths: PathsConfig, files: list[tuple[str, BinaryIO]]) -> str:
         names.add(key)
 
     run_id = uuid4().hex
-    root = paths.archives
     root.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=root) as staging:
         run = Path(staging) / run_id
@@ -59,13 +58,15 @@ def _save_inputs(paths: PathsConfig, files: list[tuple[str, BinaryIO]]) -> str:
     return run_id
 
 
-async def save_inputs(files: list[tuple[str, BinaryIO]]) -> str:
+async def save_inputs(system_id: str, files: list[tuple[str, BinaryIO]]) -> str:
     paths = await load_paths_config()
-    return await asyncify(_save_inputs)(paths, files)
+    return await asyncify(_save_inputs)(paths.archives / system_id, files)
 
 
-def _find_inputs(paths: PathsConfig, run_id: str) -> dict[str, Path] | None:
-    directory = paths.archives.resolve() / run_id / "input"
+def _find_inputs(
+    paths: PathsConfig, system_id: str, run_id: str
+) -> dict[str, Path] | None:
+    directory = paths.archives.resolve() / system_id / run_id / "input"
     if directory.resolve() != directory or not directory.is_dir():
         return None
     return {
@@ -75,14 +76,16 @@ def _find_inputs(paths: PathsConfig, run_id: str) -> dict[str, Path] | None:
     }
 
 
-async def find_inputs(run_id: str) -> dict[str, Path] | None:
+async def find_inputs(system_id: str, run_id: str) -> dict[str, Path] | None:
     paths = await load_paths_config()
-    return await asyncify(_find_inputs)(paths, run_id)
+    return await asyncify(_find_inputs)(paths, system_id, run_id)
 
 
-async def save_output(sandbox: Sandbox, run_id: str, files: ArchiveOutput) -> str:
+async def save_output(
+    sandbox: Sandbox, system_id: str, run_id: str, files: ArchiveOutput
+) -> str:
     paths = await load_paths_config()
-    directory = AsyncPath(paths.archives) / run_id / "output"
+    directory = AsyncPath(paths.archives) / system_id / run_id / "output"
     await directory.mkdir(parents=True, exist_ok=True)
     target = directory / files.filename
     temporary = directory / f".{uuid4().hex}.part"
@@ -118,9 +121,9 @@ async def save_output(sandbox: Sandbox, run_id: str, files: ArchiveOutput) -> st
             await temporary.unlink(missing_ok=True)
 
 
-async def find_output(run_id: str, filename: str) -> AsyncPath | None:
+async def find_output(system_id: str, run_id: str, filename: str) -> AsyncPath | None:
     paths = await load_paths_config()
-    root = await AsyncPath(paths.archives).resolve()
+    root = (await AsyncPath(paths.archives).resolve()) / system_id
     for directory in (root / run_id / "output", root / run_id):
         path = directory / filename
         if await path.resolve() == path and await path.is_file():

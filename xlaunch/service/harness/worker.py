@@ -45,6 +45,7 @@ async def execute_worker(
     request: HarnessRequest,
     model: ModelConfig,
     *,
+    system_id: str,
     run_id: str,
     emit: Callable[[str, dict[str, JsonValue]], Awaitable[None]],
     skills: SkillBundle | None = None,
@@ -117,7 +118,7 @@ async def execute_worker(
                 files = ArchiveOutput.model_validate(event.data)
                 if sorted(files.paths) != expected_paths:
                     raise ArchiveRequired
-                name = await save_output(sandbox, run_id, files)
+                name = await save_output(sandbox, system_id, run_id, files)
                 has_archive = True
                 await emit(
                     "archive.ready",

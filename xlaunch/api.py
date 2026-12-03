@@ -2,7 +2,8 @@
 
 from fastapi import APIRouter
 
-from xlaunch.router import harness_router
+from xlaunch.router import admin_router, harness_router
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(harness_router)
+api_router.include_router(admin_router)

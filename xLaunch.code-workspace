@@ -1,0 +1,10 @@
+{
+  "folders": [
+    { "path": "xlaunch" },
+    { "path": "harness_worker" }
+  ],
+  "settings": {
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
+    "python.analysis.extraPaths": ["${workspaceFolder}/.."]
+  }
+}

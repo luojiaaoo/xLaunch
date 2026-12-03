@@ -1,6 +1,6 @@
 # xLaunch Harness
 
-xLaunch 提供一个免认证的本地开发接口 `POST /api/harness`。FastAPI 为每次请求创建一个 OpenSandbox Docker 容器，Microsoft Agent Framework 在容器内处理提示和工作区文件。FastAPI 通过 SSE 发送运行状态、完整的思考和输出，以及工具调用和返回值。任务结束或客户端断开后，服务会尝试销毁沙箱，沙箱也会自动过期。
+xLaunch 通过 `POST /api/harness` 为多个业务系统提供 Harness 服务。FastAPI 为每次调用创建一个 OpenSandbox Docker 容器，Microsoft Agent Framework 在容器内处理提示和工作区文件。FastAPI 通过 SSE 发送运行状态、完整的思考和输出，以及工具调用和返回值。任务结束或客户端断开后，服务会尝试销毁沙箱，沙箱也会自动过期。
 
 API 服务代码位于 `xlaunch/`。沙箱运行时代码位于仓库根目录的 `harness_worker/`，通过 `python -m harness_worker.worker` 启动。两边共用 `harness_worker/protocol.py` 中的请求模型、标准输出事件和沙箱路径，并各自维护 `pyproject.toml` 和 `uv.lock`。在仓库根目录用 `uv lock --project xlaunch` 或 `uv lock --project harness_worker` 更新对应的锁文件。
 
@@ -21,6 +21,8 @@ Copy-Item docker/opensandbox/opensandbox.toml.example docker/opensandbox/opensan
 
 编辑 `xlaunch/harness.toml`，填写 `[model].id` 和 `[model].api_key`。使用兼容 OpenAI Chat Completions 的模型服务时，将 `[model].base_url` 改为该服务的 API 地址。模型需支持工具调用，且 API 地址需能从沙箱容器访问。
 
+填写 `[admin].username` 和 `[admin].password`。API 镜像构建时会打包根目录 `frontend/` 下的 Ant Design 管理台。容器启动后访问 `http://127.0.0.1:8000/`，登录后在「系统管理」中添加系统，填写系统名称、系统 ID 和至少 32 个字符的随机 JWT 密钥。系统密钥保存后不会在界面回显。
+
 为 OpenSandbox 生成一个独立的随机 API Key，并同时填入 `xlaunch/harness.toml` 的 `[sandbox].api_key` 与 `docker/opensandbox/opensandbox.toml` 的 `[server].api_key`。已有 Harness 配置需将 `api_key_env` 换成 `[model]` 下的 `api_key`，并将 `[sandbox].domain` 改为 `opensandbox:8090`。
 
 在仓库根目录运行以下 PowerShell 命令。需要支持 Linux 容器的 Docker 和 Docker Compose。
@@ -36,12 +38,23 @@ docker compose run --rm nexus-init
 
 Compose 将 `xlaunch/harness.toml` 以只读方式挂载到 API 容器中。服务进程缓存配置 30 秒。修改文件内容后，缓存过期后的首个请求会重新读取配置。
 
-另开一个终端调用接口。
+## 系统认证和调用历史
+
+上传、运行和下载均需要在 `Authorization: Bearer <JWT>` 中携带所属系统签发的 HS256 JWT。JWT 必须包含 `iss`（系统 ID）和 `exp`（UTC Unix 秒时间戳），例如由业务系统用 PyJWT 执行 `jwt.encode({"iss": "billing", "exp": datetime.now(UTC) + timedelta(minutes=15)}, jwt_secret, algorithm="HS256")`。下面的 PowerShell 示例使用已签发的令牌。
 
 ```powershell
-'{"prompt":"Read notes.txt and summarize it in one sentence.","files":{"notes.txt":"The prototype is running in Docker."}}' |
-  curl.exe -N http://127.0.0.1:8000/api/harness -H "Content-Type: application/json" --data-binary "@-"
+$auth = "Authorization: Bearer $env:HARNESS_JWT"
+'{"user_id":"u-42","prompt":"Read notes.txt and summarize it in one sentence.","files":{"notes.txt":"The prototype is running in Docker."}}' |
+  curl.exe -N http://127.0.0.1:8000/api/harness -H $auth -H "Content-Type: application/json" --data-binary "@-"
 ```
+
+请求体中的 `user_id` 用于调用跟踪和历史筛选，接受最多 128 个字符的字符串，可省略。管理台支持同时按系统、用户 ID 和运行状态筛选。每次进入运行的调用有独立历史记录，复用同一个上传 `run_id` 时也会生成新记录。详情包含输入、技能包、MCP JSON、附件、归档、结构化结果和最后的 `content` 块。管理台下载使用登录后发放的 JWT Cookie。
+
+在「测试案例」粘贴系统 JWT 后可以一键上传示例附件和技能，调用 XSCT 的 Streamable HTTP MCP 查询榜单，并生成结构化结果和 Markdown 报告 ZIP。页面可替换输入文件和技能包，也可编辑提示词、MCP 配置和 JSON Schema。默认调用以 `leaderboard-demo` 作为用户 ID 写入历史。
+
+SQLite 默认保存在 `./data/db/harness.sqlite3`，Compose 挂载该目录。系统密钥、调用输入和 MCP 认证头会随历史持久化。API 使用单进程，重启时将遗留的运行中记录标为已取消。管理台会话在 API 进程重启后需要重新登录。
+
+附件和技能按系统存放在各自路径下的 `<system_id>/`。升级时，为历史文件选定所属系统，将已有归档目录和技能文件移动到该系统目录下，保留原 `run_id` 和技能 UUID 即可继续使用。升级前的调用没有历史记录可导入。
 
 ## 依赖缓存
 
@@ -58,12 +71,12 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 
 ### 上传输入附件
 
-调用 `POST /api/harness/input`，用 `multipart/form-data` 的多个 `files` 字段上传文件。单次最多上传 128 个文件，总大小最多 32 MiB。上传成功返回 HTTP 201 和 `{"run_id":"<run_id>"}`。附件原样保存在 `data/archives/<run_id>/input/`。
+调用 `POST /api/harness/input`，用 `multipart/form-data` 的多个 `files` 字段上传文件。单次最多上传 128 个文件，总大小最多 32 MiB。上传成功返回 HTTP 201 和 `{"run_id":"<run_id>"}`。附件原样保存在 `data/archives/<system_id>/<run_id>/input/`，可用同系统 JWT 请求 `GET /api/harness/input/<run_id>/<filename>` 下载。
 
 ```powershell
-$upload = curl.exe -fsS -F "files=@notes.txt" -F "files=@table.xlsx" http://127.0.0.1:8000/api/harness/input | ConvertFrom-Json
-@{ prompt = "用附件编写报告"; run_id = $upload.run_id } | ConvertTo-Json -Compress |
-  curl.exe -N http://127.0.0.1:8000/api/harness -H "Content-Type: application/json" --data-binary "@-"
+$upload = curl.exe -fsS -H $auth -F "files=@notes.txt" -F "files=@table.xlsx" http://127.0.0.1:8000/api/harness/input | ConvertFrom-Json
+@{ prompt = "用附件编写报告"; run_id = $upload.run_id; user_id = "u-42" } | ConvertTo-Json -Compress |
+  curl.exe -N http://127.0.0.1:8000/api/harness -H $auth -H "Content-Type: application/json" --data-binary "@-"
 ```
 
 在 Harness 请求中传入该 `run_id` 后，SSE 沿用同一个 ID。每次运行将附件传入新沙箱的 `/runtime/workspace`，并在提示词中列出附件路径。附件与内联 `files` 路径冲突时返回 HTTP 422，找不到对应输入目录时返回 HTTP 404。
@@ -73,13 +86,13 @@ $upload = curl.exe -fsS -F "files=@notes.txt" -F "files=@table.xlsx" http://127.
 调用 `POST /api/harness/skills`，用 `multipart/form-data` 的 `file` 字段上传一个 ZIP 或单个 `SKILL.md`。ZIP 必须至少包含一个 `SKILL.md`，可以放在 ZIP 根目录或技能子目录里。参考资料和脚本放在同一个技能目录内，注入时保留相对路径。
 
 ```powershell
-curl.exe -F "file=@report-style.zip" http://127.0.0.1:8000/api/harness/skills
-curl.exe -F "file=@SKILL.md" http://127.0.0.1:8000/api/harness/skills
+curl.exe -H $auth -F "file=@report-style.zip" http://127.0.0.1:8000/api/harness/skills
+curl.exe -H $auth -F "file=@SKILL.md" http://127.0.0.1:8000/api/harness/skills
 ```
 
 每个 `SKILL.md` 都必须是 UTF-8，且以 `---` 包围的 YAML 头开头。`name` 和 `description` 都必填。`name` 使用小写字母、数字和连字符，最多 64 个字符。`description` 最多 1,024 个字符。服务以 `name` 作为注入时的技能目录名。ZIP 最多包含 128 个文件，上传大小和解压总大小上限均为 32 MiB，单个 `SKILL.md` 最大 128 KiB。
 
-校验失败返回 HTTP 422。上传成功返回 HTTP 201 和 `{"skill_id":"<uuid>"}`，原文件保存到 `./data/skills/<uuid>`。在 `POST /api/harness` 的 JSON 请求体传入 `"skill_id": "<uuid>"` 即可加载对应技能。未知 UUID 返回 HTTP 404。
+校验失败返回 HTTP 422。上传成功返回 HTTP 201 和 `{"skill_id":"<uuid>"}`，原文件保存到 `./data/skills/<system_id>/<uuid>`。在 `POST /api/harness` 的 JSON 请求体传入 `"skill_id": "<uuid>"` 即可加载对应技能。相同系统可调用 `GET /api/harness/skills/<uuid>` 下载原件。该系统不存在此 UUID 时返回 HTTP 404。
 
 ### 注入 MCP 工具
 
@@ -135,7 +148,7 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 }
 ```
 
-`archive_files` 接收工作区相对文件路径和以 `.zip` 结尾的文件名，支持中文文件名。Worker 检查文件是否存在，并将缺失错误反馈给 Agent 以便重试。API 通过 OpenSandbox 文件接口逐个读取已确认的文件，在宿主机的 `./data/archives/<run_id>/output/<filename>` 生成 ZIP，保存成功后通过 `archive.ready` 发送文件名和下载链接。同一个 `run_id` 再次产出同名 ZIP 时，新文件名会加上唯一后缀。单个归档的原始文件总大小和 ZIP 大小上限均为 32 MiB。下载地址 `GET /api/harness/archives/<run_id>/<filename>` 无需认证，持有完整链接即可下载。
+`archive_files` 接收工作区相对文件路径和以 `.zip` 结尾的文件名，支持中文文件名。Worker 检查文件是否存在，并将缺失错误反馈给 Agent 以便重试。API 通过 OpenSandbox 文件接口逐个读取已确认的文件，在宿主机的 `./data/archives/<system_id>/<run_id>/output/<filename>` 生成 ZIP，保存成功后通过 `archive.ready` 发送文件名和下载链接。同一个 `run_id` 再次产出同名 ZIP 时，新文件名会加上唯一后缀。单个归档的原始文件总大小和 ZIP 大小上限均为 32 MiB。下载地址 `GET /api/harness/archives/<run_id>/<filename>` 需要所属系统的 Bearer JWT。
 
 | SSE 事件 | `data` 字段 |
 | --- | --- |

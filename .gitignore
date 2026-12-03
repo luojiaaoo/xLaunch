@@ -6,3 +6,5 @@ __pycache__/
 /xlaunch/harness.toml
 /docker/opensandbox/opensandbox.toml
 /data/
+/frontend/dist/
+/frontend/node_modules/
