@@ -68,6 +68,26 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 
 沙箱内的 Worker 代码和自身的 Python 环境位于 `/opt/xlaunch`，进程和 Agent 文件工具都在 `/runtime/workspace` 工作。APT 使用沙箱的 Debian 软件源。业务 Python wheel 安装到 `/runtime/.venv`，npm 包安装到 `/runtime/node_modules`，npm 安装期间跳过生命周期脚本。安装命令在 Worker 获得模型凭据前执行。安装失败时会发送 `run.error`，其 `code` 为 `dependencies_failed`。
 
+`schema` 可选，接受 JSON Schema Draft 2020-12。传入时，Agent 必须调用 `output_structured_data`。根类型是 `object` 的 schema 直接定义工具的参数对象。非对象值，以及通过 `patternProperties` 声明字段并禁止额外字段的对象，由工具的 `data` 参数承载。工具按传入的完整 schema 校验结果。通过校验后，API 在 `output.structured` 的 `data` 字段发送序列化后的 JSON 字符串。如果运行结束前没有通过校验的数据，终态是 `run.error`，错误码为 `structured_output_required`。
+
+`archive_paths` 可选，接受 1 至 128 个互不重复的工作区相对文件路径。传入时，提示词会要求 Agent 在一次 `archive_files` 调用中提交完整清单，顺序不限。路径多了、少了、重复或对应文件缺失时，工具会向 Agent 返回错误以便重试。Worker 正常结束时仍没有符合清单的归档，API 会返回 `archive_required`。省略 `archive_paths` 表示用户无文件制品要求，`archive_files` 会向 Agent 返回错误。
+
+```json
+{
+  "prompt": "总结 notes.txt，并将原文件归档为 notes.zip。",
+  "files": {"notes.txt": "项目已完成验收。"},
+  "archive_paths": ["notes.txt"],
+  "schema": {
+    "type": "object",
+    "properties": {"summary": {"type": "string"}},
+    "required": ["summary"],
+    "additionalProperties": false
+  }
+}
+```
+
+`archive_files` 接收工作区相对文件路径和以 `.zip` 结尾的文件名，支持中文文件名。Worker 检查文件是否存在，并将缺失错误反馈给 Agent 以便重试。API 通过 OpenSandbox 文件接口逐个读取已确认的文件，在宿主机的 `./data/archives/<run_id>/<filename>` 生成 ZIP，保存成功后通过 `archive.ready` 发送文件名和下载链接。单个归档的原始文件总大小和 ZIP 大小上限均为 32 MiB。下载地址 `GET /api/harness/archives/<run_id>/<filename>` 无需认证，持有完整链接即可下载。
+
 | SSE 事件 | `data` 字段 |
 | --- | --- |
 | `run.started` | `run_id` |
@@ -78,8 +98,12 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 | `content` | `run_id`、`content` |
 | `tool.started` | `run_id`、`call_id`、`name`、`arguments`（JSON 对象） |
 | `tool.completed` | `run_id`、`call_id`、`name`、`ok`、`result`（返回文本，抛出异常时为 `null`）、可选的 `error`（异常类型） |
+| `output.structured` | `run_id`、`data`（可解析的 JSON 字符串） |
+| `archive.ready` | `run_id`、`filename`、`url`（相对下载地址） |
 | `run.completed` | `run_id` |
 | `run.error` | `run_id`、`code` |
+
+`tool.started` 和 `tool.completed` 的 `call_id` 沿用模型服务返回的工具调用 ID。`output_structured_data` 和 `archive_files` 的调用参数、返回值和校验错误只交给 Agent。客户端分别通过 `output.structured` 和 `archive.ready` 接收成功提交的结果。
 
 思考或正文块结束就发送，工具调用开始和结束时也各自立即发送事件。模型返回可读思考时才会发送 `reasoning`。客户端可按 `call_id` 关联同一次工具调用，在收到 `run.completed` 或 `run.error` 后结束处理。浏览器可用 `fetch` 发送 POST 并读取响应流。
 

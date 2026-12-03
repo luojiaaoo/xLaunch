@@ -1,7 +1,7 @@
 name: xlaunch
 services:
 
-  xlaunch:
+  api:
     build:
       context: .
       dockerfile: docker/api/Dockerfile
@@ -17,6 +17,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - ./data/archives:/opt/xlaunch/data/archives
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/openapi.json', timeout=2).close()"]
       interval: 3s

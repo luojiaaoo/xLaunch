@@ -15,7 +15,11 @@ from pydantic import JsonValue
 from xlaunch.schema.api import HarnessRequest
 from xlaunch.schema.harness import RunEvent
 from xlaunch.service.harness.dependencies import install_dependencies
-from xlaunch.service.harness.worker import execute_worker
+from xlaunch.service.harness.worker import (
+    ArchiveRequired,
+    StructuredOutputRequired,
+    execute_worker,
+)
 from xlaunch.setting import Settings
 
 
@@ -81,6 +85,10 @@ class HarnessRun:
             await execute_worker(
                 sandbox, request, settings.model, run_id=self.id, emit=self._emit
             )
+        except StructuredOutputRequired:
+            error = "structured_output_required"
+        except ArchiveRequired:
+            error = "archive_required"
         except Exception as exc:  # noqa: BLE001 - 将运行失败作为事件发给客户端。
             error = stage
             logger.warning(

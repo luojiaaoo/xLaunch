@@ -2,6 +2,8 @@
 
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from json import dumps
+from urllib.parse import quote
 
 from anyio import fail_after
 from loguru import logger
@@ -11,12 +13,26 @@ from opensandbox.models.filesystem import WriteEntry
 from pydantic import JsonValue
 
 from xlaunch.schema.api import HarnessRequest
-from xlaunch.schema.harness import REQUEST_FILE, WORKSPACE_DIR, WorkerEvent
+from xlaunch.schema.harness import (
+    REQUEST_FILE,
+    WORKSPACE_DIR,
+    ArchiveOutput,
+    WorkerEvent,
+)
+from xlaunch.service.harness.archives import save_archive
 from xlaunch.setting import ModelConfig
 
 RUN_TIMEOUT = timedelta(minutes=3)
 MAX_WORKER_EVENT = 8 * 1024 * 1024
 WORKER_DIR = "/opt/xlaunch"
+
+
+class StructuredOutputRequired(RuntimeError):
+    """Worker 结束前未提交符合要求的结构化数据。"""
+
+
+class ArchiveRequired(RuntimeError):
+    """Worker 结束前未保存请求指定的归档。"""
 
 
 async def execute_worker(
@@ -31,7 +47,7 @@ async def execute_worker(
         [
             WriteEntry(
                 path=REQUEST_FILE,
-                data=request.model_dump_json(exclude={"init"}),
+                data=request.model_dump_json(by_alias=True, exclude={"init"}),
                 mode=600,
             )
         ]
@@ -39,10 +55,15 @@ async def execute_worker(
     fragments: list[str] = []
     pending_size = 0
     worker_done = False
+    has_structured_output = False
+    has_archive = False
+    expected_paths = (
+        sorted(request.archive_paths) if request.archive_paths is not None else None
+    )
 
     async def stdout(output: OutputMessage) -> None:
         # Execd 可能把一条 JSON 拆成多块，也可能在一块里返回多条。
-        nonlocal pending_size, worker_done
+        nonlocal pending_size, worker_done, has_structured_output, has_archive
         lines = output.text.split("\n")
         for index, line in enumerate(lines):
             if line:
@@ -59,6 +80,29 @@ async def execute_worker(
             pending_size = 0
             if event.type == "worker.done":
                 worker_done = True
+            elif event.type == "output.archive":
+                if expected_paths is None:
+                    raise ValueError("The user has not requested any file artifacts.")
+                files = ArchiveOutput.model_validate(event.data)
+                if sorted(files.paths) != expected_paths:
+                    raise ArchiveRequired
+                await save_archive(sandbox, run_id, files)
+                has_archive = True
+                name = files.filename
+                await emit(
+                    "archive.ready",
+                    {
+                        "filename": name,
+                        "url": f"/api/harness/archives/{run_id}/{quote(name, safe='')}",
+                    },
+                )
+            elif event.type == "output.structured":
+                data = {
+                    **event.data,
+                    "data": dumps(event.data["data"], ensure_ascii=False),
+                }
+                has_structured_output = True
+                await emit(event.type, data)
             else:
                 await emit(event.type, event.data)
 
@@ -87,3 +131,7 @@ async def execute_worker(
         )
     if execution.exit_code != 0 or fragments or not worker_done:
         raise RuntimeError(f"Worker did not complete (exit_code={execution.exit_code})")
+    if request.output_schema is not None and not has_structured_output:
+        raise StructuredOutputRequired
+    if expected_paths is not None and not has_archive:
+        raise ArchiveRequired

@@ -2,8 +2,9 @@
 
 import os
 from collections.abc import Awaitable, Callable
+from json import dumps
+from pathlib import Path as SyncPath
 from typing import Any, Literal
-from uuid import uuid4
 
 from agent_framework import (
     Content,
@@ -18,6 +19,7 @@ from anyio import Path
 from asyncer import runnify
 from pydantic_core import to_jsonable_python
 
+from xlaunch.harness_worker.outputs import archive_tool, structured_output_tool
 from xlaunch.schema.api import HarnessRequest
 from xlaunch.schema.harness import REQUEST_FILE, WORKSPACE_DIR, WorkerEvent
 
@@ -77,8 +79,34 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
     for file_name, content in request.files.items():
         await store.write(file_name, content, overwrite=False)
 
+    prompt = request.prompt
+    if request.archive_paths is not None:
+        prompt += (
+            "\n\nBefore finishing, you must call archive_files successfully. Pass exactly "
+            "the following workspace-relative paths in a single call. The order may vary. "
+            "The tool rejects missing files and any added, omitted, or repeated path. "
+            "If it reports an error, check the files and retry.\n"
+            + dumps(request.archive_paths, ensure_ascii=False)
+        )
+    else:
+        prompt += (
+            "\n\nThe user has not requested file artifacts. Do not call archive_files."
+        )
+    if request.output_schema is not None:
+        prompt += (
+            "\n\nAfter completing the task and any requested archives, you must call "
+            "output_structured_data using its native JSON arguments. Submit a value "
+            "matching the following JSON Schema.\n"
+            + dumps(request.output_schema, ensure_ascii=False)
+        )
+
     block_type: Literal["reasoning", "content"] | None = None
     block_parts: list[str] = []
+    archive = archive_tool(
+        SyncPath(workspace), emit, archive_paths=request.archive_paths
+    )
+    structured_output = structured_output_tool(request.output_schema, emit)
+    output_tool_names = {archive.name, structured_output.name}
 
     def flush_model_block() -> None:
         nonlocal block_type
@@ -93,7 +121,11 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
         context: FunctionInvocationContext, call_next: Callable[[], Awaitable[None]]
     ) -> None:
         flush_model_block()
-        call_id = uuid4().hex
+        if context.function.name in output_tool_names:
+            # 两个输出工具都在校验成功后单独通知 API。
+            await call_next()
+            return
+        call_id = context.metadata["call_id"]
         data = {"call_id": call_id, "name": context.function.name}
         arguments = to_jsonable_python(context.arguments)
         emit(WorkerEvent(type="tool.started", data={**data, "arguments": arguments}))
@@ -137,7 +169,11 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
             name="xLaunch",
             agent_instructions=(
                 "Complete the user's task. Use the workspace tools to inspect and edit "
-                "files when helpful. Workspace paths are relative. Summarize what you did."
+                "files when helpful. Workspace paths are relative. Summarize what you did. "
+                "Refer to archives by filename. The client receives their download links separately."
+                "\n\nRun Python commands with uv from the workspace. If a skill uses python or "
+                "python3 directly, use uv run python with the same arguments. "
+                "Install Python packages with uv pip install."
             ),
             # 文件工具仅操作一次性工作区，当前接口可以直接执行这些工具。
             file_access_store=store,
@@ -147,10 +183,11 @@ async def run(request: HarnessRequest, workspace: Path) -> None:
             disable_file_memory=True,
             disable_web_search=True,
             shell_executor=None,
+            tools=[archive, structured_output],
             middleware=[stream_tool_invocation],
         )
         async for update in agent.run(
-            request.prompt, stream=True, session=agent.create_session()
+            prompt, stream=True, session=agent.create_session()
         ):
             for content in update.contents:
                 if content.type == "function_call":
