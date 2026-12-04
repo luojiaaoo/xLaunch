@@ -38,7 +38,7 @@ Copy-Item docker/nexus/init.toml.example docker/nexus/init.toml
 ```powershell
 docker compose up -d --build --wait
 # 首次启动时运行一次，创建包代理仓库。
-docker compose run --rm nexus-init
+docker compose --profile setup run --rm nexus-init
 ```
 
 Compose 的 `worker-init` 构建 `xlaunch-worker:local` 并运行一次后退出。API 等待它成功退出，OpenSandbox 在收到运行请求时用该镜像创建沙箱。
@@ -69,12 +69,24 @@ SQLite 3.51.3 起启用 WAL。较早的版本使用回滚日志，以避开旧�
 
 ## 依赖缓存
 
-Nexus 社区版的配置和缓存保存在 `data/nexus-data/`。`nexus-init` 首次运行时设置 `admin` 密码，并创建两个供沙箱匿名读取的仓库组。首次下载前，使用 `admin` 和 `init.toml` 中的密码登录本机管理界面 `http://127.0.0.1:8081`，完成社区版许可向导。修改仓库配置后，重新运行 `docker compose run --rm nexus-init` 即可应用。后续改密请在 Nexus 管理界面操作，再同步 `init.toml`。
+Nexus 社区版的配置和缓存保存在 `data/nexus-data/`。`nexus-init` 首次运行时设置 `admin` 密码，并创建两个供沙箱匿名读取的仓库组。
 
 - `pypi-group` 按 `[pypi]` 的声明顺序访问代理仓库。示例包含清华、南京大学、中国科大和 PyPI 官方源。
 - `npm-group` 按 `[npm]` 的声明顺序访问代理仓库。示例包含 npmmirror、腾讯云和 npm 官方源。
 
 Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 从 `docker/opensandbox/opensandbox.toml` 读取网络配置，并为新沙箱设置 pip、uv 和 npm 的默认仓库。Worker 通过 `nexus:8081` 访问仓库组。
+
+### 单独配置 Nexus
+
+首次单独配置 Nexus 时，在仓库根目录运行 `Copy-Item docker/nexus/init.toml.example docker/nexus/init.toml`，然后填写 `[admin].password`，按需调整 `[pypi]` 和 `[npm]` 中的代理仓库。如果 Nexus 已设置管理员密码，请在配置中填写当前密码。
+
+```powershell
+docker compose --profile setup run --rm nexus-init
+```
+
+`--profile setup` 启用初始化 profile，`run --rm nexus-init` 只启动初始化任务及其依赖 Nexus。Compose 等待 Nexus 健康检查通过后执行初始化，任务退出后自动删除初始化容器，Nexus 继续在后台运行。修改仓库配置后，重新运行同一条命令即可应用。
+
+首次下载前，使用 `admin` 和 `init.toml` 中的密码登录本机管理界面 `http://127.0.0.1:8081`，完成社区版许可向导。后续改密请在 Nexus 管理界面操作，再同步 `init.toml`。
 
 ## 请求和事件
 

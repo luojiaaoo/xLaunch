@@ -11,7 +11,7 @@ services:
       opensandbox:
         condition: service_healthy
       worker-init:
-        condition: service_completed_successfully
+        condition: service_started
     volumes:
       - type: bind
         source: ./xlaunch/xlaunch.toml
@@ -27,14 +27,6 @@ services:
       interval: 3s
       timeout: 3s
       retries: 10
-
-  worker-init:
-    image: xlaunch-worker:local
-    pull_policy: build
-    build:
-      context: .
-      dockerfile: docker/worker/Dockerfile
-    entrypoint: ["/bin/true"]
 
   opensandbox:
     image: docker.m.daocloud.io/opensandbox/server:release-1.3.0
@@ -69,6 +61,16 @@ services:
       start_period: 30s
       retries: 36
 
+  # Build the image on Compose up. OpenSandbox starts the Worker containers.
+  worker-init:
+    image: xlaunch-worker:local
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: docker/worker/Dockerfile
+    scale: 0
+
+  # Apply repository settings during initial setup or on demand.
   nexus-init:
     image: python:3.12-slim-bookworm
     profiles: ["setup"]
