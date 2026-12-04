@@ -35,61 +35,63 @@ function multipartFile(field, file) {
 
 export function buildCurlScript({ inputFiles, skillFile, payload }, { origin, adminSystemId }) {
   const parts = [
-    '(',
-    '  set -e -o pipefail',
-    `  base=${bashString(origin)}`,
+    '#!/usr/bin/env bash',
+    'set -e -o pipefail',
+    '',
+    `base=${bashString(origin)}`,
   ]
   if (adminSystemId) {
     parts.push(
-      '  token=${HARNESS_JWT:-}',
-      '  if [[ -z "$token" ]]; then',
-      '    : "${XLAUNCH_ADMIN_COOKIE:?Set HARNESS_JWT or XLAUNCH_ADMIN_COOKIE first.}"',
-      `    token=$(curl -fsS -X POST "$base/api/admin${testTokenPath(adminSystemId)}" -b "xlaunch_admin=$XLAUNCH_ADMIN_COOKIE" |`,
-      "      jq -ej '.token | strings | select(length > 0)')",
-      '  fi',
+      'token=${HARNESS_JWT:-}',
+      'if [[ -z "$token" ]]; then',
+      '  : "${XLAUNCH_ADMIN_COOKIE:?Set HARNESS_JWT or XLAUNCH_ADMIN_COOKIE first.}"',
+      `  token=$(curl -fsS -X POST "$base/api/admin${testTokenPath(adminSystemId)}" \\`,
+      '    -b "xlaunch_admin=$XLAUNCH_ADMIN_COOKIE" |',
+      "    jq -ej '.token | strings | select(length > 0)')",
+      'fi',
     )
   } else {
-    parts.push('  token=${HARNESS_JWT:?Set HARNESS_JWT first.}')
+    parts.push('token=${HARNESS_JWT:?Set HARNESS_JWT first.}')
   }
-  parts.push('  auth="Authorization: Bearer $token"')
+  parts.push('auth="Authorization: Bearer $token"')
 
   const uploadFields = []
   if (inputFiles.length) {
     parts.push(
-      '', '  # 上传输入文件',
-      `  run_id=$(curl -fsS "$base${harnessUrl}${inputUploadPath}" -H "$auth" \\`,
-      `    ${inputFiles.map((file) => multipartFile('files', file)).join(' \\\n    ')} |`,
-      "    jq -ej '.run_id | strings | select(length > 0)')",
+      '', '# 上传输入文件',
+      `run_id=$(curl -fsS "$base${harnessUrl}${inputUploadPath}" -H "$auth" \\`,
+      `  ${inputFiles.map((file) => multipartFile('files', file)).join(' \\\n  ')} |`,
+      "  jq -ej '.run_id | strings | select(length > 0)')",
     )
     uploadFields.push('run_id')
   }
   if (skillFile) {
     parts.push(
-      '', '  # 上传技能文件',
-      `  skill_id=$(curl -fsS "$base${harnessUrl}${skillUploadPath}" -H "$auth" \\`,
-      `    ${multipartFile('file', skillFile)} |`,
-      "    jq -ej '.skill_id | strings | select(length > 0)')",
+      '', '# 上传技能文件',
+      `skill_id=$(curl -fsS "$base${harnessUrl}${skillUploadPath}" -H "$auth" \\`,
+      `  ${multipartFile('file', skillFile)} |`,
+      "  jq -ej '.skill_id | strings | select(length > 0)')",
     )
     uploadFields.push('skill_id')
   }
 
-  parts.push('', '  # 运行并接收 SSE', "  body=$(cat <<'JSON'", JSON.stringify(payload, null, 2), 'JSON', '  )')
+  parts.push('', '# 运行并接收 SSE', `body=${bashString(JSON.stringify(payload, null, 2))}`)
   if (uploadFields.length) {
     const args = uploadFields.map((field) => `--arg ${field} "$${field}"`).join(' ')
     const fields = uploadFields.map((field) => `${field}: $${field}`).join(', ')
-    parts.push(`  body=$(jq -c ${args} '. + {${fields}}' <<< "$body")`)
+    parts.push(`body=$(jq -c ${args} '. + {${fields}}' <<< "$body")`)
   }
   parts.push(
-    `  curl -fsS -N "$base${harnessUrl}" -H "$auth" \\`,
-    `    -H 'Content-Type: application/json' -H 'Accept: text/event-stream' --data-binary '@-' <<< "$body"`,
+    `curl -fsS -N "$base${harnessUrl}" -H "$auth" \\`,
+    `  -H 'Content-Type: application/json' -H 'Accept: text/event-stream' --data-binary '@-' <<< "$body"`,
   )
   if (payload.output_files?.length) {
     parts.push(
-      '', '  # 取消以下三行的注释，运行结束后可下载输出文件。',
-      '  # read -r -p "粘贴 output.file 事件中的 url: " url',
-      '  # read -r -p "输入保存文件名: " filename',
-      '  # curl -fsS "$base$url" -H "$auth" -o "$filename"',
+      '', '# 取消以下三行的注释，运行结束后可下载输出文件。',
+      '# read -r -p "粘贴 output.file 事件中的 url: " url',
+      '# read -r -p "输入保存文件名: " filename',
+      '# curl -fsS "$base$url" -H "$auth" -o "$filename"',
     )
   }
-  return [...parts, ')'].join('\n')
+  return [...parts, ''].join('\n')
 }

@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Alert, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, Modal, Select, Space, Tag, Typography, Upload } from 'antd'
-import { DownloadOutlined, PlayCircleOutlined, UploadOutlined } from '@ant-design/icons'
+import { Alert, App, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, Modal, Select, Space, Tag, Upload } from 'antd'
+import { CopyOutlined, DownloadOutlined, PlayCircleOutlined, UploadOutlined } from '@ant-design/icons'
+import hljs from 'highlight.js/lib/core'
+import bash from 'highlight.js/lib/languages/bash'
+import 'highlight.js/styles/github.css'
 import { request } from './api'
+import { copyText } from './clipboard'
 import { buildCurlScript, harnessUrl, inputUploadPath, signTestToken, skillUploadPath, testTokenPath } from './testRequests'
+
+hljs.registerLanguage('bash', bash)
 
 const leaderboardPath = 'leaderboard.md'
 const summaryPath = 'leaderboard-summary.md'
@@ -178,6 +184,7 @@ function FilePicker({ accept, fallback, files, onChange, onPreview, multiple }) 
 }
 
 export function Example({ guest = false, systemOptions = [], onSettled, onExpired }) {
+  const { message } = App.useApp()
   const [form] = Form.useForm()
   const useExampleFiles = Form.useWatch('use_example_files', form) ?? true
   const [inputFiles, setInputFiles] = useState([])
@@ -214,14 +221,25 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
       const values = form.getFieldsValue()
       const plan = buildTestPlan(values, inputFiles, skillFiles)
       const adminSystemId = guest ? undefined : values.system_id
+      const script = buildCurlScript(plan, { origin: window.location.origin, adminSystemId })
       setCurl({
-        script: buildCurlScript(plan, { origin: window.location.origin, adminSystemId }),
+        script,
+        highlightedScript: hljs.highlight(script, { language: 'bash' }).value,
         adminSystemId,
         exampleFiles: [...plan.inputFiles, plan.skillFile].filter((file) => file === briefing || file === skill),
         hasFiles: plan.inputFiles.length > 0 || Boolean(plan.skillFile),
       })
     } catch (err) {
       if (!err.errorFields) setCurl({ error: err.message })
+    }
+  }
+
+  async function copyCurl() {
+    try {
+      await copyText(curl.script)
+      message.success('命令已复制')
+    } catch {
+      message.error('复制命令失败，请选中命令后手动复制。')
     }
   }
 
@@ -452,7 +470,7 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
         </Space>
       </Card>
       <Drawer open={curl !== null} onClose={() => setCurl(null)} title="cURL 命令 · Bash" width={760}
-        extra={curl?.script && <Typography.Text copyable={{ text: curl.script }}>复制命令</Typography.Text>}>
+        extra={curl?.script && <Button size="small" icon={<CopyOutlined />} onClick={copyCurl}>复制命令</Button>}>
         {curl?.error && <Alert type="error" showIcon message={curl.error} />}
         {curl?.script && <>
           <p>将已签发的系统令牌设为 <code>HARNESS_JWT</code> 环境变量后执行。
@@ -467,7 +485,8 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
               </Button>
             ))}</Space>
           )}
-          <pre className="example-curl">{curl.script}</pre>
+          <pre className="example-curl"><code className="language-bash"
+            dangerouslySetInnerHTML={{ __html: curl.highlightedScript }} /></pre>
         </>}
       </Drawer>
       <Drawer open={eventsOpen} onClose={() => setEventsOpen(false)} title="实时事件流" width={520}

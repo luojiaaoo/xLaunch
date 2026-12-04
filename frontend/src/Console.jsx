@@ -8,6 +8,7 @@ import {
   EyeOutlined, HistoryOutlined, LogoutOutlined, PlusOutlined, ReloadOutlined, RocketOutlined,
 } from '@ant-design/icons'
 import { downloadUrl, request } from './api'
+import { copyText } from './clipboard'
 import { Example } from './Example'
 
 const statuses = {
@@ -28,30 +29,6 @@ function StatusTag({ status }) {
   return <Tag color={color}>{label}</Tag>
 }
 
-async function copySecret(value) {
-  if (navigator.clipboard) {
-    try {
-      await navigator.clipboard.writeText(value)
-      return
-    } catch {
-      // Fall back when clipboard permissions or an insecure origin block the Clipboard API.
-    }
-  }
-  const field = document.createElement('textarea')
-  const previousFocus = document.activeElement
-  field.value = value
-  field.readOnly = true
-  field.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
-  document.body.append(field)
-  try {
-    field.select()
-    if (!document.execCommand('copy')) throw new Error('复制 JWT 密钥失败。')
-  } finally {
-    field.remove()
-    previousFocus?.focus()
-  }
-}
-
 function SystemSecret({ systemId, onError }) {
   const { message } = App.useApp()
   const [secret, setSecret] = useState(null)
@@ -68,7 +45,7 @@ function SystemSecret({ systemId, onError }) {
       const value = secret ?? (await request(`/systems/${systemId}/secret`)).jwt_secret
       if (action === 'show') setSecret(value)
       else {
-        await copySecret(value)
+        await copyText(value)
         message.success('JWT 密钥已复制')
       }
     } catch (err) {
