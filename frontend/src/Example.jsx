@@ -34,7 +34,7 @@ const defaults = {
   output_paths: [leaderboardPath, summaryPath].join('\n'),
   prompt: '读取上传的任务附件并参考技能说明。调用 XSCT MCP 的 get_leaderboard 查询大模型榜单。'
     + '根据输出 JSON Schema 调用 output_structured_data，提交来源、排名、模型名称和分数，缺失分数填 null。'
-    + '在指定的输出文件中分别写入前五名明细和榜单摘要，通过 output_file 逐个提交。最后用几句话汇报结果。',
+    + '在指定的输出文件中分别写入前五名明细和榜单摘要，通过 output_file 逐个提交。最后用有序列表简述实际处理步骤。',
   mcp: JSON.stringify({ xsct: { type: 'streamable-http', url: 'https://xsct.ai/mcp' } }, null, 2),
   schema: JSON.stringify({
     type: 'object',
