@@ -109,13 +109,14 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         prompt += (
             "\n\nThe user has not requested output files. Do not call output_file."
         )
-    if request.output_schema is not None:
+    output_schema = request.output_schema
+    if output_schema is not None:
         pending_outputs["output.structured"] = "Submit valid structured output."
         prompt += (
             "\n\nAfter completing the task and submitting any requested files, call "
-            "output_structured_data using its native JSON arguments. Submit a value "
+            "output_structured_data using its native JSON arguments. Submit an object "
             "matching the following JSON Schema.\n"
-            + dumps(request.output_schema, ensure_ascii=False)
+            + dumps(output_schema, ensure_ascii=False)
         )
 
     block_type: Literal["reasoning", "content"] | None = None
@@ -138,7 +139,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         emit_output,
         output_paths=request.output_paths,
     )
-    structured_output = structured_output_tool(request.output_schema, emit_output)
+    structured_output = structured_output_tool(output_schema, emit_output)
     shell = shell_tool(SyncPath(workspace))
     todos = TodoProvider()
     control = RunControl()

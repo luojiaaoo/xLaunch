@@ -37,25 +37,18 @@ const defaults = {
     + '在指定的输出文件中分别写入前五名明细和榜单摘要，通过 output_file 逐个提交。最后用有序列表简述实际处理步骤。',
   mcp: JSON.stringify({ xsct: { type: 'streamable-http', url: 'https://xsct.ai/mcp' } }, null, 2),
   schema: JSON.stringify({
-    type: 'object',
-    properties: {
-      source: { type: 'string' },
-      models: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            rank: { type: 'integer' },
-            name: { type: 'string' },
-            score: { type: ['number', 'null'] },
-          },
-          required: ['rank', 'name', 'score'],
-          additionalProperties: false,
+    source: { type: 'string' },
+    models: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          rank: { type: 'integer' },
+          name: { type: 'string' },
+          score: { type: ['number', 'null'] },
         },
       },
     },
-    required: ['source', 'models'],
-    additionalProperties: false,
   }, null, 2),
 }
 
@@ -326,7 +319,7 @@ export function Example({ systemOptions, onSettled, onExpired }) {
         <Form.Item name="mcp" label="MCP JSON">
           <Input.TextArea className="example-json" rows={6} spellCheck={false} />
         </Form.Item>
-        <Form.Item name="schema" label="输出 JSON Schema">
+        <Form.Item name="schema" label="输出字段定义（JSON Schema properties）">
           <Input.TextArea className="example-json" rows={8} spellCheck={false} />
         </Form.Item>
         <Space>

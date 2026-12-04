@@ -115,6 +115,32 @@ class McpServer(BaseModel):
         return headers
 
 
+def strict_output_schema(schema: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    schema = schema.copy()
+    value_type = schema.get("type")
+    if value_type == "object" or (
+        isinstance(value_type, list) and "object" in value_type
+    ):
+        properties = schema.setdefault("properties", {})
+        if isinstance(properties, dict):
+            schema["required"] = list(properties)
+        schema["additionalProperties"] = False
+    for keyword in ("properties", "$defs", "patternProperties"):
+        if isinstance(fields := schema.get(keyword), dict):
+            schema[keyword] = {
+                name: strict_output_schema(field) if isinstance(field, dict) else field
+                for name, field in fields.items()
+            }
+    if isinstance(items := schema.get("items"), dict):
+        schema["items"] = strict_output_schema(items)
+    if isinstance(variants := schema.get("anyOf"), list):
+        schema["anyOf"] = [
+            strict_output_schema(variant) if isinstance(variant, dict) else variant
+            for variant in variants
+        ]
+    return schema
+
+
 class RunRequest(BaseModel):
     """HTTP 请求和沙箱请求共享的运行参数。"""
 
@@ -127,24 +153,38 @@ class RunRequest(BaseModel):
         default=None,
         description="需要逐个提交的工作区相对文件路径，顺序不限。",
     )
-    output_schema: dict[str, JsonValue] | bool | None = Field(
-        default=None, alias="schema"
+    output_properties: dict[str, dict[str, JsonValue]] | None = Field(
+        default=None,
+        alias="schema",
+        description="输出对象的字段名及其 JSON Schema 定义。",
     )
     mcp: Annotated[dict[McpServerName, McpServer], Field(max_length=8)] | None = None
 
-    @field_validator("output_schema")
+    @field_validator("output_properties")
     @classmethod
-    def valid_output_schema(
-        cls, schema: dict[str, JsonValue] | bool | None
-    ) -> dict[str, JsonValue] | bool | None:
-        if schema is not None:
+    def valid_output_properties(
+        cls, properties: dict[str, dict[str, JsonValue]] | None
+    ) -> dict[str, dict[str, JsonValue]] | None:
+        if properties is not None:
+            schema: dict[str, JsonValue] = {
+                "type": "object",
+                "properties": dict(properties),
+            }
             if len(dumps(schema, ensure_ascii=False, allow_nan=False)) > 16_000:
                 raise ValueError("JSON Schema must not exceed 16,000 characters.")
             try:
                 Draft202012Validator.check_schema(schema)
             except SchemaError as exc:
                 raise ValueError(f"Invalid JSON Schema: {exc.message}") from exc
-        return schema
+        return properties
+
+    @property
+    def output_schema(self) -> dict[str, JsonValue] | None:
+        if self.output_properties is None:
+            return None
+        return strict_output_schema(
+            {"type": "object", "properties": dict(self.output_properties)}
+        )
 
     @field_validator("output_paths")
     @classmethod

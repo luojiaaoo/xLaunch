@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from json import dumps
 from pathlib import Path
+from typing import Any, override
 
 from agent_framework import FunctionTool, tool
 from asyncer import asyncify
@@ -13,6 +14,14 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 
 from harness_worker.protocol import WorkerEvent, WorkspacePath
+
+
+class StrictOutputTool(FunctionTool):
+    @override
+    def to_json_schema_spec(self) -> dict[str, Any]:
+        spec = super().to_json_schema_spec()
+        spec["function"]["strict"] = True
+        return spec
 
 
 def is_workspace_file(source: Path) -> bool:
@@ -44,7 +53,7 @@ def output_file_tool(
 
 
 def structured_output_tool(
-    schema: dict[str, JsonValue] | bool | None,
+    schema: dict[str, JsonValue] | None,
     emit: Callable[[WorkerEvent], None],
 ) -> FunctionTool:
     validator = (
@@ -52,46 +61,9 @@ def structured_output_tool(
         if schema is not None
         else None
     )
-    value_type = schema.get("type") if isinstance(schema, dict) else None
-    object_schema = (
-        schema
-        if isinstance(schema, dict)
-        and value_type == "object"
-        # Agent Framework 的顶层参数检查只识别 properties 中的显式字段。
-        and not (
-            schema.get("additionalProperties") is False
-            and schema.get("patternProperties")
-        )
-        else None
-    )
-    if object_schema is not None:
-        parameters = object_schema
-    else:
-        parameters = {
-            "type": "object",
-            "properties": {
-                "data": {
-                    "type": value_type
-                    or [
-                        "object",
-                        "array",
-                        "integer",
-                        "number",
-                        "boolean",
-                        "null",
-                        "string",
-                    ],
-                    "description": "The result as a native JSON value matching the schema in the prompt.",
-                }
-            },
-            "required": ["data"],
-            "additionalProperties": False,
-        }
 
-    @tool(schema=parameters)
     async def output_structured_data(**arguments: JsonValue) -> str:
-        """Submit the structured result as native JSON according to the tool parameters."""
-        data = arguments if object_schema is not None else arguments["data"]
+        data = arguments if schema is not None else arguments["data"]
         dumps(data, allow_nan=False)
         if validator is not None:
             try:
@@ -101,4 +73,21 @@ def structured_output_tool(
         emit(WorkerEvent(type="output.structured", data={"data": data}))
         return "Accepted the structured output."
 
-    return output_structured_data
+    if schema is not None:
+        return StrictOutputTool(
+            name="output_structured_data",
+            description="Submit the structured result as a JSON object.",
+            func=output_structured_data,
+            input_model=schema,
+        )
+    return FunctionTool(
+        name="output_structured_data",
+        description="Submit the structured result as native JSON in the data parameter.",
+        func=output_structured_data,
+        input_model={
+            "type": "object",
+            "properties": {"data": {}},
+            "required": ["data"],
+            "additionalProperties": False,
+        },
+    )
