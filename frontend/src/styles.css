@@ -43,6 +43,7 @@
 .system-secret { display: flex; align-items: center; gap: 8px; }
 .system-secret code { min-width: 0; overflow-wrap: anywhere; }
 .dialog-form { padding-top: 14px; }
+.login-test-button { margin-top: 12px; }
 .form-error { margin-bottom: 16px; }
 .loading { display: flex; justify-content: center; padding: 48px; }
 .example-grid {
@@ -68,6 +69,7 @@
 .example-result { width: 100%; overflow-wrap: anywhere; }
 .example-result pre { margin: 0; }
 .example-result h3 { margin: 0 0 8px; font-size: 14px; }
+.example-curl { margin: 16px 0; }
 .example-event-log { height: 100%; overflow-y: auto; padding: 24px; }
 .example-event { border-bottom: 1px solid #dee6f0; }
 .example-event summary { cursor: pointer; padding: 8px 0; }

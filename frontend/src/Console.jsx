@@ -93,7 +93,7 @@ function SystemSecret({ systemId, onError }) {
   )
 }
 
-function CredentialDialog({ mode, open, onClose, onSubmit, onExpired }) {
+function CredentialDialog({ mode, open, onClose, onSubmit, onExpired, onEnterTest }) {
   const [form] = Form.useForm()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -161,6 +161,11 @@ function CredentialDialog({ mode, open, onClose, onSubmit, onExpired }) {
         <Button type="primary" htmlType="submit" loading={busy} block>
           {isLogin ? '登录' : '保存系统'}
         </Button>
+        {isLogin && (
+          <Button className="login-test-button" block disabled={busy} icon={<ExperimentOutlined />} onClick={onEnterTest}>
+            进入测试页
+          </Button>
+        )}
       </Form>
     </Modal>
   )
@@ -339,8 +344,15 @@ export function Console() {
         {signedIn && <Button ghost icon={<LogoutOutlined />} onClick={() => {
           request('/logout', { method: 'POST' }).then(endSession).catch(onError)
         }}>退出登录</Button>}
+        {session === 'test' && <Button ghost onClick={() => setSession('login')}>返回登录</Button>}
       </header>
       {session === 'checking' && <Spin className="loading" />}
+      {session === 'test' && (
+        <main className="workspace">
+          <h1>Harness 测试案例</h1>
+          <Card className="panel"><Example guest /></Card>
+        </main>
+      )}
       {signedIn && (
         <main className="workspace">
           <h1>Harness 管理台</h1>
@@ -401,7 +413,8 @@ export function Console() {
           <RunDetails recordId={recordId} systems={names} onClose={() => setRecordId(null)} onError={onError} />
         </main>
       )}
-      <CredentialDialog mode="login" open={session === 'login'} onSubmit={() => setSession('ready')} />
+      <CredentialDialog mode="login" open={session === 'login'} onSubmit={() => setSession('ready')}
+        onEnterTest={() => setSession('test')} />
     </>
   )
 }

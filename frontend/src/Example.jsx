@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Alert, Button, Card, Checkbox, Drawer, Form, Input, Modal, Select, Space, Tag, Upload } from 'antd'
-import { DownloadOutlined, PlayCircleOutlined, UploadOutlined } from '@ant-design/icons'
+import { Alert, Button, Card, Checkbox, Drawer, Form, Input, Modal, Select, Space, Tag, Typography, Upload } from 'antd'
+import { CodeOutlined, DownloadOutlined, PlayCircleOutlined, UploadOutlined } from '@ant-design/icons'
 import { encodePath, outputPath, request } from './api'
+import { buildCurlScript, harnessUrl, inputUploadPath, signTestToken, skillUploadPath, testTokenPath } from './testRequests'
 
 const leaderboardPath = 'leaderboard.md'
 const summaryPath = 'leaderboard-summary.md'
@@ -54,8 +55,11 @@ const defaults = {
 
 async function harnessRequest(path, token, { json, body, signal } = {}) {
   const headers = { Authorization: `Bearer ${token}` }
-  if (json) headers['Content-Type'] = 'application/json'
-  const response = await fetch(`/api/harness${path}`, {
+  if (json) {
+    headers['Content-Type'] = 'application/json'
+    headers.Accept = 'text/event-stream'
+  }
+  const response = await fetch(`${harnessUrl}${path}`, {
     method: json || body ? 'POST' : 'GET',
     headers,
     body: json ? JSON.stringify(json) : body,
@@ -70,8 +74,54 @@ async function harnessRequest(path, token, { json, body, signal } = {}) {
 }
 
 async function fetchTestToken(systemId, signal) {
-  const { token } = await request(`/systems/${systemId}/test-token`, { method: 'POST', signal })
+  const { token } = await request(testTokenPath(systemId), { method: 'POST', signal })
   return token
+}
+
+function downloadFile(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function lines(value) {
+  return value?.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) ?? []
+}
+
+function optionalJson(value, label) {
+  if (!value?.trim()) return undefined
+  try {
+    return JSON.parse(value)
+  } catch {
+    throw new Error(`${label}格式无效。`)
+  }
+}
+
+function buildTestPlan(values, inputs, skills) {
+  const outputPaths = lines(values.output_paths)
+  const init = {}
+  for (const { manager } of dependencyFields) {
+    const packages = lines(values.init?.[manager])
+    if (packages.length) init[manager] = packages
+  }
+  const managers = Object.keys(init)
+  return {
+    inputFiles: inputs.length ? inputs.map((file) => file.originFileObj ?? file)
+      : values.use_example_files ? [briefing] : [],
+    skillFile: skills[0]?.originFileObj ?? skills[0] ?? (values.use_example_files ? skill : null),
+    managers,
+    payload: {
+      user_id: values.user_id.trim(),
+      prompt: values.prompt,
+      output_paths: outputPaths.length ? outputPaths : undefined,
+      mcp: optionalJson(values.mcp, 'MCP JSON'),
+      schema: optionalJson(values.schema, '输出字段定义'),
+      init: managers.length ? init : undefined,
+    },
+  }
 }
 
 async function readEvents(response, onEvent) {
@@ -120,12 +170,13 @@ function FilePicker({ accept, fallback, files, onChange, onPreview, multiple }) 
   )
 }
 
-export function Example({ systemOptions, onSettled, onExpired }) {
+export function Example({ guest = false, systemOptions = [], onSettled, onExpired }) {
   const [form] = Form.useForm()
   const useExampleFiles = Form.useWatch('use_example_files', form) ?? true
   const [inputFiles, setInputFiles] = useState([])
   const [skillFiles, setSkillFiles] = useState([])
   const [preview, setPreview] = useState(null)
+  const [curl, setCurl] = useState(null)
   const [running, setRunning] = useState(false)
   const [status, setStatus] = useState('待运行')
   const [result, setResult] = useState({})
@@ -150,7 +201,31 @@ export function Example({ systemOptions, onSettled, onExpired }) {
     setPreview({ name: file.name, content: await file.text() })
   }
 
+  async function previewCurl() {
+    try {
+      await form.validateFields(['user_id', 'prompt'])
+      const values = form.getFieldsValue()
+      const plan = buildTestPlan(values, inputFiles, skillFiles)
+      const adminSystemId = guest ? undefined : values.system_id
+      setCurl({
+        script: buildCurlScript(plan, { origin: window.location.origin, adminSystemId }),
+        adminSystemId,
+        exampleFiles: [...plan.inputFiles, plan.skillFile].filter((file) => file === briefing || file === skill),
+        hasFiles: plan.inputFiles.length > 0 || Boolean(plan.skillFile),
+      })
+    } catch (err) {
+      if (!err.errorFields) setCurl({ error: err.message })
+    }
+  }
+
+  function getToken(systemId, secret, signal) {
+    if (!guest) return fetchTestToken(systemId, signal)
+    if (!secret) throw new Error('请输入该系统的 JWT 密钥。')
+    return signTestToken(systemId, secret)
+  }
+
   async function run(values) {
+    if (active.current) return
     const controller = new AbortController()
     active.current = controller
     setRunning(true)
@@ -159,46 +234,30 @@ export function Example({ systemOptions, onSettled, onExpired }) {
     setEvents([])
     const { signal } = controller
     try {
-      const mcp = values.mcp?.trim() ? JSON.parse(values.mcp) : undefined
-      const schema = values.schema?.trim() ? JSON.parse(values.schema) : undefined
-      const outputPaths = values.output_paths?.split(/\r?\n/).map((path) => path.trim()).filter(Boolean)
-      const init = {}
-      for (const { manager } of dependencyFields) {
-        const packages = values.init?.[manager]?.split(/\r?\n/).map((name) => name.trim()).filter(Boolean)
-        if (packages?.length) init[manager] = packages
-      }
-      const managers = Object.keys(init)
-      const selectedInputs = inputFiles.length ? inputFiles.map((file) => file.originFileObj ?? file)
-        : values.use_example_files ? [briefing] : []
-      const selectedSkill = skillFiles[0]?.originFileObj ?? skillFiles[0] ?? (values.use_example_files ? skill : null)
+      const plan = buildTestPlan(values, inputFiles, skillFiles)
+      const { managers } = plan
       setStatus('正在获取系统授权')
-      const token = await fetchTestToken(values.system_id, signal)
+      const token = await getToken(values.system_id, values.jwt_secret, signal)
       let runId
       let skillId
-      if (selectedInputs.length) {
+      if (plan.inputFiles.length) {
         setStatus('正在上传输入文件')
         const input = new FormData()
-        selectedInputs.forEach((file) => input.append('files', file))
-        const { run_id } = await (await harnessRequest('/input', token, { body: input, signal })).json()
+        plan.inputFiles.forEach((file) => input.append('files', file))
+        const { run_id } = await (await harnessRequest(inputUploadPath, token, { body: input, signal })).json()
         runId = run_id
       }
-      if (selectedSkill) {
+      if (plan.skillFile) {
         setStatus('正在上传技能')
         const bundle = new FormData()
-        bundle.append('file', selectedSkill)
-        const { skill_id } = await (await harnessRequest('/skill', token, { body: bundle, signal })).json()
+        bundle.append('file', plan.skillFile)
+        const { skill_id } = await (await harnessRequest(skillUploadPath, token, { body: bundle, signal })).json()
         skillId = skill_id
       }
       setResult({ run_id: runId, skill_id: skillId, system_id: values.system_id })
       setStatus('正在启动运行')
       const response = await harnessRequest('', token, {
-        json: {
-          run_id: runId, skill_id: skillId, mcp, schema,
-          user_id: values.user_id.trim(),
-          prompt: values.prompt,
-          output_paths: outputPaths?.length ? outputPaths : undefined,
-          init: managers.length ? init : undefined,
-        },
+        json: { ...plan.payload, run_id: runId, skill_id: skillId },
         signal,
       })
       let terminal = false
@@ -256,7 +315,7 @@ export function Example({ systemOptions, onSettled, onExpired }) {
       if (!terminal) throw new Error('运行流在返回结果前断开。')
     } catch (err) {
       if (signal.aborted) setStatus('已取消')
-      else if (err.status === 401) onExpired()
+      else if (err.status === 401 && onExpired) onExpired()
       else {
         setStatus('失败')
         setError(err.message)
@@ -264,23 +323,18 @@ export function Example({ systemOptions, onSettled, onExpired }) {
     } finally {
       active.current = null
       setRunning(false)
-      onSettled()
+      onSettled?.()
     }
   }
 
   async function download(reference) {
     try {
       const path = `/output/${result.run_id}/${encodePath(reference)}`
-      const token = await fetchTestToken(result.system_id)
+      const token = await getToken(result.system_id, form.getFieldValue('jwt_secret'))
       const response = await harnessRequest(path, token)
-      const url = URL.createObjectURL(await response.blob())
-      const link = document.createElement('a')
-      link.href = url
-      link.download = outputPath(reference).split('/').at(-1)
-      link.click()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      downloadFile(await response.blob(), outputPath(reference).split('/').at(-1))
     } catch (err) {
-      if (err.status === 401) onExpired()
+      if (err.status === 401 && onExpired) onExpired()
       else setError(err.message)
     }
   }
@@ -288,11 +342,25 @@ export function Example({ systemOptions, onSettled, onExpired }) {
   return (
     <div className="example-grid">
       <Form name="harness-test" form={form} layout="vertical" initialValues={defaults} disabled={running} onFinish={run}>
-        <Form.Item name="system_id" label="系统" rules={[{ required: true, message: '请选择系统。' }]}>
-          <Select showSearch optionFilterProp="label" placeholder="选择已注册系统"
-            notFoundContent={systemOptions.length ? '没有匹配的系统' : '请先在系统管理中添加系统'}
-            options={systemOptions} />
-        </Form.Item>
+        {guest ? <>
+          <Form.Item name="system_id" label="系统 ID" rules={[
+            { required: true, message: '请输入已注册的系统 ID。' },
+            { pattern: /^[a-z0-9][a-z0-9_-]{0,63}$/, message: '以小写字母或数字开头，最多 64 个字符。' },
+          ]}>
+            <Input placeholder="输入已注册的系统 ID" autoComplete="off" />
+          </Form.Item>
+          <Form.Item name="jwt_secret" label="JWT 密钥" rules={[
+            { required: true, min: 32, max: 1024, message: '请输入 32–1024 个字符的系统 JWT 密钥。' },
+          ]}>
+            <Input.Password placeholder="输入该系统的 JWT 签名密钥" autoComplete="off" />
+          </Form.Item>
+        </> : (
+          <Form.Item name="system_id" label="系统" rules={[{ required: true, message: '请选择系统。' }]}>
+            <Select showSearch optionFilterProp="label" placeholder="选择已注册系统"
+              notFoundContent={systemOptions.length ? '没有匹配的系统' : '请先在系统管理中添加系统'}
+              options={systemOptions} />
+          </Form.Item>
+        )}
         <Form.Item name="user_id" label="用户 ID" rules={[{ required: true, whitespace: true, max: 128 }]}>
           <Input />
         </Form.Item>
@@ -334,7 +402,8 @@ export function Example({ systemOptions, onSettled, onExpired }) {
         </Form.Item>
         <Space>
           <Button type="primary" htmlType="submit" icon={<PlayCircleOutlined />}
-            loading={running} disabled={!systemOptions.length}>运行测试</Button>
+            loading={running} disabled={running || (!guest && !systemOptions.length)}>运行测试</Button>
+          <Button size="small" icon={<CodeOutlined />} disabled={false} onClick={previewCurl}>cURL</Button>
           {running && <Button disabled={false} onClick={() => active.current?.abort()}>取消运行</Button>}
         </Space>
       </Form>
@@ -369,6 +438,24 @@ export function Example({ systemOptions, onSettled, onExpired }) {
           {result.content != null && <section><h3>最后正文</h3><pre>{result.content}</pre></section>}
         </Space>
       </Card>
+      <Drawer open={curl !== null} onClose={() => setCurl(null)} title="cURL 命令 · PowerShell 7" width={760}
+        extra={curl?.script && <Typography.Text copyable={{ text: curl.script }}>复制命令</Typography.Text>}>
+        {curl?.error && <Alert type="error" showIcon message={curl.error} />}
+        {curl?.script && <>
+          <p>将已签发的系统令牌设为 <code>HARNESS_JWT</code> 环境变量后执行。
+            {curl.adminSystemId && <>也可将管理员会话 Cookie 的值设为 <code>XLAUNCH_ADMIN_COOKIE</code> 来获取测试令牌。</>}
+          </p>
+          {curl.hasFiles && <p>将上传文件放在当前目录，文件名与命令保持一致。</p>}
+          {curl.exampleFiles.length > 0 && (
+            <Space wrap>{curl.exampleFiles.map((file) => (
+              <Button key={file.name} icon={<DownloadOutlined />} onClick={() => downloadFile(file, file.name)}>
+                {file.name}
+              </Button>
+            ))}</Space>
+          )}
+          <pre className="example-curl">{curl.script}</pre>
+        </>}
+      </Drawer>
       <Drawer open={eventsOpen} onClose={() => setEventsOpen(false)} title="实时事件流" width={520}
         styles={{ body: { padding: 0, overflow: 'hidden' } }}
         afterOpenChange={(open) => { if (open) scrollToLatestEvent() }}>
