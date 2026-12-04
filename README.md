@@ -26,7 +26,7 @@ Copy-Item docker/opensandbox/opensandbox.toml.example docker/opensandbox/opensan
 
 编辑 `xlaunch/xlaunch.toml`，填写 `[model].id` 和 `[model].api_key`。使用兼容 OpenAI Chat Completions 的模型服务时，将 `[model].base_url` 改为该服务的 API 地址。模型需支持工具调用，且 API 地址需能从沙箱容器访问。
 
-填写 `[admin].username`、`[admin].password` 和 `[admin].jwt_secret`。所有 API worker 使用同一份管理员签名密钥，可以用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成。容器启动后访问 `http://127.0.0.1:8000/`，登录后在「系统管理」中添加系统，填写系统名称、系统 ID 和至少 32 个字符的独立随机 JWT 密钥。系统密钥保存后不会在界面回显。
+填写 `[admin].username`、`[admin].password` 和 `[admin].jwt_secret`。所有 API worker 使用同一份管理员签名密钥，可以用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成。容器启动后访问 `http://127.0.0.1:8000/`，登录后在「系统管理」中添加系统，填写系统名称、系统 ID 和至少 32 个字符的独立随机 JWT 密钥。系统列表默认以星号遮住密钥，可点击查看或复制。
 
 为 OpenSandbox 生成一个独立的随机 API Key，并同时填入 `xlaunch/xlaunch.toml` 的 `[sandbox].api_key` 与 `docker/opensandbox/opensandbox.toml` 的 `[server].api_key`。已有 Harness 配置需将 `api_key_env` 换成 `[model]` 下的 `api_key`，并将 `[sandbox].domain` 改为 `opensandbox:8090`。
 
@@ -55,7 +55,7 @@ $auth = "Authorization: Bearer $env:HARNESS_JWT"
 
 请求体中的 `user_id` 用于调用跟踪和历史筛选，接受最多 128 个字符的字符串，可省略。管理台支持同时按系统、用户 ID 和运行状态筛选。每次进入运行的调用有独立历史记录，复用同一个上传 `run_id` 时也会生成新记录。详情包含输入、技能包、MCP JSON、附件、归档、结构化结果和最后的 `content` 块。管理台下载使用登录后发放的 JWT Cookie。
 
-在「测试案例」粘贴系统 JWT 后可以一键上传示例附件和技能，调用 XSCT 的 Streamable HTTP MCP 查询榜单，并生成结构化结果和 Markdown 报告 ZIP。页面可替换输入文件和技能包，也可编辑提示词、MCP 配置和 JSON Schema。默认调用以 `leaderboard-demo` 作为用户 ID 写入历史。
+在「测试案例」选择已注册的系统后，点击「运行测试」会自动获取临时系统 JWT，上传示例附件和技能，并调用 XSCT 的 Streamable HTTP MCP 查询榜单。右侧「测试结果」的「归档文件」提供 ZIP 下载，默认包含榜单明细 `leaderboard.md` 和榜单摘要 `leaderboard-summary.md`。「结构化输出」在归档下方显示来源和排名的 JSON。页面可替换输入文件和技能包，也可编辑提示词、MCP 配置和 JSON Schema。默认调用以 `leaderboard-demo` 作为用户 ID 写入历史。
 
 SQLite 默认保存在 `./data/db/harness.sqlite3`，Compose 挂载该目录。系统密钥、调用输入和 MCP 认证头会随历史持久化。API 容器运行 4 个 Uvicorn worker。容器启动时会在启动 worker 之前把上次服务遗留的运行中记录标记为已取消。管理台会话在任一 worker 上都可验证，修改管理员密码或签名密钥后需要重新登录。
 

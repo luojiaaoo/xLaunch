@@ -1,12 +1,13 @@
 """管理台登录、系统注册和运行记录查询。"""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from json import loads
 from pathlib import PurePosixPath
 from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
 
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
@@ -19,6 +20,7 @@ from harness_worker.protocol import ArchiveName
 from xlaunch.api.auth import (
     ADMIN_COOKIE,
     ADMIN_COOKIE_PATH,
+    ALGORITHM,
     AdminConfigDep,
     authenticate_admin,
     login_admin,
@@ -67,6 +69,14 @@ class SystemCreate(SystemInfo):
         return value.strip() if isinstance(value, str) else value
 
 
+class SystemSecret(BaseModel):
+    jwt_secret: str
+
+
+class SystemTestToken(BaseModel):
+    token: str
+
+
 class RunSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -113,6 +123,16 @@ def get_record(record_id: RecordId, session: SessionDep) -> RunRecord:
 
 
 RecordDep = Annotated[RunRecord, Depends(get_record)]
+
+
+def get_system(system_id: SystemId, session: SessionDep) -> System:
+    system = session.get(System, system_id)
+    if system is None:
+        raise HTTPException(status_code=404, detail="System not found")
+    return system
+
+
+RegisteredSystemDep = Annotated[System, Depends(get_system)]
 
 
 @router.post("/login", status_code=204, dependencies=[Depends(prevent_cache)])
@@ -164,6 +184,21 @@ def create_system(data: SystemCreate, session: SessionDep) -> SystemInfo:
             status_code=409, detail="System ID already exists."
         ) from exc
     return SystemInfo(system_id=data.system_id, name=data.name)
+
+
+@protected.get("/systems/{system_id}/secret")
+def system_secret(system: RegisteredSystemDep) -> SystemSecret:
+    return SystemSecret(jwt_secret=system.jwt_secret)
+
+
+@protected.post("/systems/{system_id}/test-token")
+def system_test_token(system: RegisteredSystemDep) -> SystemTestToken:
+    token = jwt.encode(
+        {"iss": system.system_id, "exp": datetime.now(UTC) + timedelta(hours=1)},
+        system.jwt_secret,
+        algorithm=ALGORITHM,
+    )
+    return SystemTestToken(token=token)
 
 
 @protected.get("/runs")

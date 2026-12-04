@@ -4,8 +4,8 @@ import {
   Select, Space, Spin, Table, Tabs, Tag,
 } from 'antd'
 import {
-  ApiOutlined, DownloadOutlined, ExperimentOutlined, HistoryOutlined, LogoutOutlined,
-  PlusOutlined, ReloadOutlined, RocketOutlined,
+  ApiOutlined, CopyOutlined, DownloadOutlined, ExperimentOutlined, EyeInvisibleOutlined,
+  EyeOutlined, HistoryOutlined, LogoutOutlined, PlusOutlined, ReloadOutlined, RocketOutlined,
 } from '@ant-design/icons'
 import { downloadUrl, request } from './api'
 import { Example } from './Example'
@@ -26,6 +26,71 @@ const emptyPage = { items: [], total: 0 }
 function StatusTag({ status }) {
   const { label, color } = statuses[status]
   return <Tag color={color}>{label}</Tag>
+}
+
+async function copySecret(value) {
+  if (navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(value)
+      return
+    } catch {
+      // Fall back when clipboard permissions or an insecure origin block the Clipboard API.
+    }
+  }
+  const field = document.createElement('textarea')
+  const previousFocus = document.activeElement
+  field.value = value
+  field.readOnly = true
+  field.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
+  document.body.append(field)
+  try {
+    field.select()
+    if (!document.execCommand('copy')) throw new Error('复制 JWT 密钥失败。')
+  } finally {
+    field.remove()
+    previousFocus?.focus()
+  }
+}
+
+function SystemSecret({ systemId, onError }) {
+  const { message } = App.useApp()
+  const [secret, setSecret] = useState(null)
+  const [busy, setBusy] = useState(null)
+  const visible = secret !== null
+
+  async function act(action) {
+    if (action === 'show' && visible) {
+      setSecret(null)
+      return
+    }
+    setBusy(action)
+    try {
+      const value = secret ?? (await request(`/systems/${systemId}/secret`)).jwt_secret
+      if (action === 'show') setSecret(value)
+      else {
+        await copySecret(value)
+        message.success('JWT 密钥已复制')
+      }
+    } catch (err) {
+      onError(err)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <div className="system-secret">
+      <code>{secret ?? '********'}</code>
+      <Space size={4}>
+        <Button type="text" size="small" icon={visible ? <EyeInvisibleOutlined /> : <EyeOutlined />}
+          aria-label={visible ? '隐藏 JWT 密钥' : '显示 JWT 密钥'}
+          title={visible ? '隐藏 JWT 密钥' : '显示 JWT 密钥'}
+          loading={busy === 'show'} disabled={busy === 'copy'} onClick={() => act('show')} />
+        <Button type="text" size="small" icon={<CopyOutlined />} aria-label="复制 JWT 密钥"
+          title="复制 JWT 密钥" loading={busy === 'copy'} disabled={busy === 'show'} onClick={() => act('copy')} />
+      </Space>
+    </div>
+  )
 }
 
 function CredentialDialog({ mode, open, onClose, onSubmit, onExpired }) {
@@ -231,6 +296,7 @@ export function Console() {
   }, [signedIn, filters, page, version, onError])
 
   const names = new Map(systems.map(({ system_id, name }) => [system_id, name]))
+  const systemOptions = systems.map(({ system_id, name }) => ({ value: system_id, label: `${name} (${system_id})` }))
   const refresh = () => setVersion((current) => current + 1)
   function applyFilters(values) {
     setFilters({ ...values, user_id: values.user_id?.trim() })
@@ -270,9 +336,7 @@ export function Console() {
                 children: <>
                   <Form form={form} layout="inline" onFinish={applyFilters} className="filters">
                     <Form.Item name="system_id" label="系统">
-                      <Select allowClear placeholder="全部系统" className="filter-select" options={
-                        systems.map(({ system_id, name }) => ({ value: system_id, label: `${name} (${system_id})` }))
-                      } />
+                      <Select allowClear placeholder="全部系统" className="filter-select" options={systemOptions} />
                     </Form.Item>
                     <Form.Item name="user_id" label="用户 ID">
                       <Input allowClear maxLength={128} placeholder="输入用户 ID" />
@@ -297,7 +361,7 @@ export function Console() {
                 </>,
               },
               {
-                key: 'systems', label: <><ApiOutlined /> 系统管理</>,
+                key: 'systems', label: <><ApiOutlined /> 系统管理</>, destroyOnHidden: true,
                 children: <>
                   <div className="table-actions">
                     <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>添加系统</Button>
@@ -305,12 +369,15 @@ export function Console() {
                   <Table rowKey="system_id" dataSource={systems} pagination={false} columns={[
                     { title: '系统名称', dataIndex: 'name' },
                     { title: '系统 ID', dataIndex: 'system_id', render: (id) => <code>{id}</code> },
+                    { title: 'JWT 密钥', key: 'secret', width: '30%', render: (_, { system_id }) => (
+                      <SystemSecret systemId={system_id} onError={onError} />
+                    ) },
                   ]} locale={{ emptyText: '暂无接入系统' }} />
                 </>,
               },
               {
                 key: 'example', label: <><ExperimentOutlined /> 测试案例</>,
-                children: <Example onSettled={refresh} />,
+                children: <Example systemOptions={systemOptions} onSettled={refresh} onExpired={endSession} />,
               },
             ]} />
           </Card>
