@@ -154,7 +154,7 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 }
 ```
 
-API 通过 OpenSandbox 读取并保存每份文件的原始内容。每份文件保存成功后发出一条 `output.ready`，下载地址为 `GET /api/harness/output/<run_id>/<reference>`，需要所属系统的 Bearer JWT。每次运行的输出文件总大小上限为 32 MiB。同一 `run_id` 的重复运行独立保存各次产物。
+API 通过 OpenSandbox 读取并保存每份文件的原始内容。每份文件保存成功后发出一条 `output.file`，下载地址为 `GET /api/harness/output/<run_id>/<reference>`，需要所属系统的 Bearer JWT。每次运行的输出文件总大小上限为 32 MiB。同一 `run_id` 的重复运行独立保存各次产物。
 
 | SSE 事件 | `data` 字段 |
 | --- | --- |
@@ -167,11 +167,11 @@ API 通过 OpenSandbox 读取并保存每份文件的原始内容。每份文件
 | `tool.started` | `run_id`、`call_id`、`name`、`arguments`（JSON 对象） |
 | `tool.completed` | `run_id`、`call_id`、`name`、`ok`、`result`（返回文本，抛出异常时为 `null`）、可选的 `error`（异常类型） |
 | `output.structured` | `run_id`、`data`（可解析的 JSON 字符串） |
-| `output.ready` | `run_id`、`path`（原始工作区相对路径）、`reference`（下载标识）、`url`（相对下载地址） |
+| `output.file` | `run_id`、`path`（原始工作区相对路径）、`reference`（下载标识）、`url`（相对下载地址） |
 | `run.completed` | `run_id` |
 | `run.error` | `run_id`、`code`、`reason`（Worker 执行失败或交付结果缺失）、`traceback`（Worker 的标准错误输出，可以为空） |
 
-`tool.started` 和 `tool.completed` 的 `call_id` 沿用模型服务返回的工具调用 ID。`output_structured_data` 和 `output_file` 的调用参数、返回值和校验错误只交给 Agent。客户端分别通过 `output.structured` 和 `output.ready` 接收成功提交的结果。
+`tool.started` 和 `tool.completed` 的 `call_id` 沿用模型服务返回的工具调用 ID。`output_structured_data` 和 `output_file` 的调用参数、返回值和校验错误只交给 Agent。客户端分别通过 `output.structured` 和 `output.file` 接收成功提交的结果。
 
 每轮结束后，请求所需的文件和结构化输出均已通过校验时，Worker 结束运行。未请求这两类交付物时，Worker 在本轮自然结束后退出。还有交付物缺失时，Worker 把缺项和未完成的待办交给 Agent，在同一会话中继续执行，直到交付完成、Agent 调用 `give_up` 或 Worker 达到现有的三分钟运行时限。待办操作、放弃调用和续跑提示仅在 Worker 内部流转。
 

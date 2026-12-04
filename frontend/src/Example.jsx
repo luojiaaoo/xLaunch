@@ -229,7 +229,7 @@ export function Example({ systemOptions, onSettled, onExpired }) {
               setResult((current) => ({ ...current, mcpTool: data.name }))
             }
             break
-          case 'output.ready':
+          case 'output.file':
             setResult((current) => ({
               ...current, output_files: [...(current.output_files ?? []), data.reference],
             }))

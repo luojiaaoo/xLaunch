@@ -44,7 +44,7 @@ async def record_event(
     if event not in {
         "content",
         "output.structured",
-        "output.ready",
+        "output.file",
         "run.completed",
         "run.failed",
         "run.error",
@@ -64,7 +64,7 @@ def _record_event(
                 record.content = str(data["content"])
             case "output.structured":
                 record.structured_output = str(data["data"])
-            case "output.ready":
+            case "output.file":
                 record.output_files = [*record.output_files, str(data["reference"])]
             case "run.completed":
                 record.status = "completed"

@@ -133,7 +133,7 @@ async def execute_worker(
                 output_bytes += size
                 remaining_files.remove(path)
                 await emit(
-                    "output.ready",
+                    event.type,
                     {
                         "path": path,
                         "reference": reference,
