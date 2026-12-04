@@ -22,13 +22,13 @@ from agent_framework import (
 from agent_framework.openai import OpenAIChatCompletionClient
 from anyio import Path
 from asyncer import runnify
+from pydantic import JsonValue
 from pydantic_core import to_jsonable_python
 
 from harness_worker.protocol import (
     REQUEST_FILE,
     SKILLS_DIR,
     WORKSPACE_DIR,
-    OutputFile,
     WorkerEvent,
     WorkerRequest,
 )
@@ -99,11 +99,9 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
     pending_outputs: dict[str, str] = {}
     remaining_files = set(request.output_files or ())
 
-    def emit_file_output(event: WorkerEvent) -> None:
-        if event.type != "output.file":
-            raise ValueError(f"Expected output.file event, got {event.type}.")
-        remaining_files.remove(OutputFile.model_validate(event.data).path)
-        emit(event)
+    def emit_file_output(path: str) -> None:
+        emit(WorkerEvent(type="output.file", data={"path": path}))
+        remaining_files.remove(path)
         if remaining_files:
             paths = dumps(sorted(remaining_files), ensure_ascii=False)
             pending_outputs["output.file"] = (
@@ -112,10 +110,8 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             return
         pending_outputs.pop("output.file", None)
 
-    def emit_structured_output(event: WorkerEvent) -> None:
-        if event.type != "output.structured":
-            raise ValueError(f"Expected output.structured event, got {event.type}.")
-        emit(event)
+    def emit_structured_output(data: dict[str, JsonValue]) -> None:
+        emit(WorkerEvent(type="output.structured", data={"data": data}))
         pending_outputs.pop("output.structured", None)
 
     output_tools: list[FunctionTool] = []

@@ -13,7 +13,7 @@ from pydantic import JsonValue
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
-from harness_worker.protocol import WorkerEvent, WorkspacePath
+from harness_worker.protocol import WorkspacePath
 
 
 class StrictOutputTool(FunctionTool):
@@ -30,7 +30,7 @@ def is_workspace_file(source: Path) -> bool:
 
 def output_file_tool(
     workspace: Path,
-    emit: Callable[[WorkerEvent], None],
+    submit: Callable[[WorkspacePath], None],
     *,
     output_files: list[str],
 ) -> FunctionTool:
@@ -45,8 +45,8 @@ def output_file_tool(
         if path not in remaining:
             paths = dumps(sorted(remaining), ensure_ascii=False)
             return f"Error: This file is not pending. Remaining output paths: {paths}"
+        submit(path)
         remaining.remove(path)
-        emit(WorkerEvent(type="output.file", data={"path": path}))
         return f"Submitted {path}."
 
     return output_file
@@ -54,7 +54,7 @@ def output_file_tool(
 
 def structured_output_tool(
     schema: dict[str, JsonValue],
-    emit: Callable[[WorkerEvent], None],
+    submit: Callable[[dict[str, JsonValue]], None],
 ) -> FunctionTool:
     validator = Draft202012Validator(schema, registry=Registry())
 
@@ -64,7 +64,7 @@ def structured_output_tool(
             validator.validate(data)
         except (ValidationError, Unresolvable) as exc:
             return f"Error: Output does not match the JSON Schema: {exc}"
-        emit(WorkerEvent(type="output.structured", data={"data": data}))
+        submit(data)
         return "Accepted the structured output."
 
     return StrictOutputTool(

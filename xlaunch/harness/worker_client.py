@@ -139,6 +139,8 @@ async def execute_worker(
                     },
                 )
             elif event.type == "output.structured":
+                if request.output_properties is None:
+                    raise ValueError("Unexpected structured output.")
                 data = {
                     **event.data,
                     "data": dumps(event.data["data"], ensure_ascii=False),
