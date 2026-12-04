@@ -259,7 +259,7 @@ async def download_run_output(record: RecordDep, filename: str) -> FileResponse:
 
 
 @protected.get("/runs/{record_id}/skill", response_class=FileResponse)
-async def download_run_skill(record: RecordDep) -> FileResponse:
+async def download_run_skill(record: RecordDep) -> Response:
     if record.skill_id is None:
         raise HTTPException(status_code=404, detail="Skill files not found")
     return await skill_download(record.system_id, UUID(record.skill_id))

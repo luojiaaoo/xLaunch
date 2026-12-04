@@ -1,14 +1,13 @@
 """解析已经完成归属校验的系统文件下载。"""
 
 from uuid import UUID
-from zipfile import is_zipfile
 
 from asyncer import asyncify
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from fastapi.responses import FileResponse
 
 from xlaunch.storage.run_files import find_inputs, find_output
-from xlaunch.storage.skills import find_skill
+from xlaunch.storage.skills import build_skill_zip, find_skill
 
 DOWNLOAD_HEADERS = {
     "Cache-Control": "private, no-store",
@@ -40,19 +39,15 @@ async def output_download(system_id: str, run_id: str, filename: str) -> FileRes
     )
 
 
-async def skill_download(system_id: str, skill_id: UUID) -> FileResponse:
-    path = await find_skill(system_id, skill_id)
-    if path is None:
+async def skill_download(system_id: str, skill_id: UUID) -> Response:
+    directory = await find_skill(system_id, skill_id)
+    if directory is None:
         raise HTTPException(status_code=404, detail="Skill files not found")
-    if await asyncify(is_zipfile)(str(path)):
-        name, media_type = "skills.zip", "application/zip"
-    else:
-        async with await path.open("rb") as source:
-            prefix = await source.read(4096)
-        if prefix.lstrip().startswith(b"{"):
-            name, media_type = "skills.json", "application/json"
-        else:
-            name, media_type = "SKILL.md", "text/markdown"
-    return FileResponse(
-        path, media_type=media_type, filename=name, headers=DOWNLOAD_HEADERS
+    return Response(
+        await asyncify(build_skill_zip)(directory),
+        media_type="application/zip",
+        headers={
+            **DOWNLOAD_HEADERS,
+            "Content-Disposition": f'attachment; filename="{skill_id}.zip"',
+        },
     )

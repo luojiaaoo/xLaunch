@@ -106,7 +106,7 @@ $upload = curl.exe -fsS -H $auth -F "files=@notes.txt" -F "files=@table.xlsx" ht
 
 ### 注入技能
 
-调用 `POST /api/harness/skill`，用 `multipart/form-data` 的 `file` 字段上传一个 ZIP 或单个 `SKILL.md`。ZIP 必须至少包含一个 `SKILL.md`，可以放在 ZIP 根目录或技能子目录里。参考资料和脚本放在同一个技能目录内，注入时保留相对路径。
+调用 `POST /api/harness/skill`，用 `multipart/form-data` 的 `file` 字段上传一个 ZIP 或单个 `SKILL.md`。ZIP 必须至少包含一个 `SKILL.md`，可以放在 ZIP 根目录或技能子目录里。主定义文件名区分大小写，必须写成 `SKILL.md`。参考资料和脚本放在同一个技能目录内，注入时保留相对路径。
 
 ```powershell
 curl.exe -H $auth -F "file=@report-style.zip" http://127.0.0.1:8000/api/harness/skill
@@ -115,7 +115,9 @@ curl.exe -H $auth -F "file=@SKILL.md" http://127.0.0.1:8000/api/harness/skill
 
 每个 `SKILL.md` 都必须是 UTF-8，且以 `---` 包围的 YAML 头开头。`name` 和 `description` 都必填。`name` 使用小写字母、数字和连字符，最多 64 个字符。`description` 最多 1,024 个字符。服务以 `name` 作为注入时的技能目录名。ZIP 最多包含 128 个文件，上传大小和解压总大小上限均为 32 MiB，单个 `SKILL.md` 最大 128 KiB。
 
-校验失败返回 HTTP 422。上传成功返回 HTTP 201 和 `{"skill_id":"<uuid>"}`，原文件保存到 `./data/skills/<system_id>/<uuid>`。在 `POST /api/harness` 的 JSON 请求体传入 `"skill_id": "<uuid>"` 即可加载对应技能。相同系统可调用 `GET /api/harness/skill/<uuid>` 下载原件。该系统不存在此 UUID 时返回 HTTP 404。
+校验失败返回 HTTP 422。上传成功返回 HTTP 201 和 `{"skill_id":"<uuid>"}`。单文件保存为 `./data/skills/<system_id>/<uuid>/<name>/SKILL.md`。ZIP 直接解压到 `./data/skills/<system_id>/<uuid>/`，保留包内目录结构。
+
+在 `POST /api/harness` 的 JSON 请求体传入 `"skill_id": "<uuid>"` 即可加载对应技能。相同系统可调用 `GET /api/harness/skill/<uuid>` 下载 `<uuid>.zip`。ZIP 的顶层为 UUID 目录，包含该目录下的全部技能文件。该系统不存在此 UUID 时返回 HTTP 404。
 
 ### 注入 MCP 工具
 

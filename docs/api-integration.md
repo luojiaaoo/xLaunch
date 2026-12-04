@@ -93,13 +93,13 @@ if ($LASTEXITCODE -ne 0 -or -not $upload.run_id) { throw 'Input upload failed.' 
 
 ### 技能包
 
-`POST /api/harness/skill` 接收一个名为 `file` 的文件字段，支持单个 `SKILL.md` 或包含至少一个 `SKILL.md` 的 ZIP。上传大小和解压后总大小各有 32 MiB 上限，ZIP 最多 128 个文件，单个 `SKILL.md` 上限为 128 KiB。`SKILL.md` 使用 UTF-8，文件开头的 YAML 元数据须包含 `name` 和 `description`。可将参考资料与 `SKILL.md` 放在同一技能目录，注入时会保留相对路径。
+`POST /api/harness/skill` 接收一个名为 `file` 的文件字段，支持单个 `SKILL.md` 或包含至少一个 `SKILL.md` 的 ZIP。主定义文件名区分大小写，必须写成 `SKILL.md`。上传大小和解压后总大小各有 32 MiB 上限，ZIP 最多 128 个文件，单个 `SKILL.md` 上限为 128 KiB。`SKILL.md` 使用 UTF-8，文件开头的 YAML 元数据须包含 `name` 和 `description`。可将参考资料与 `SKILL.md` 放在同一技能目录，注入时会保留相对路径。
 
 ```powershell
 curl.exe -fsS "$base/api/harness/skill" -H $auth -F 'file=@report-style.zip'
 ```
 
-成功时返回 HTTP 201 和 `{"skill_id":"…"}`，将 `skill_id` 放入后续的运行请求体。同一个技能可由所属系统多次使用。
+成功时返回 HTTP 201 和 `{"skill_id":"…"}`，将 `skill_id` 放入后续的运行请求体。同一个技能可由所属系统多次使用。单文件按 YAML 中的 `name` 保存到 `skills/<system_id>/<uuid>/<name>/SKILL.md`。ZIP 直接解压到 `skills/<system_id>/<uuid>/`，保留包内目录结构。
 
 ## 4. 配置远程 MCP 工具
 
@@ -166,7 +166,7 @@ curl.exe -fsS "$base$outputUrl" -H $auth -o summary.md
 | --- | --- |
 | `GET /api/harness/output/{run_id}/{path}` | 使用 `output.file` 事件的 `run_id` 和 `path`。自行拼接时逐段编码路径，保留 `/` 分隔符。 |
 | `GET /api/harness/input/{run_id}/{filename}` | 使用上传返回的 `run_id` 和原始文件名，文件名按 URL 路径段编码。 |
-| `GET /api/harness/skill/{skill_id}` | 使用上传返回的 `skill_id`，响应为上传原件。 |
+| `GET /api/harness/skill/{skill_id}` | 下载 `<skill_id>.zip`，其中包含完整的技能 UUID 目录。 |
 
 ## 6. 判断成功、失败和中断
 

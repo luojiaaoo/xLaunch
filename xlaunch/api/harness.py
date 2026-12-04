@@ -8,7 +8,15 @@ from uuid import UUID, uuid4
 
 from anyio import CancelScope
 from asyncer import asyncify
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel
@@ -116,7 +124,10 @@ async def upload_inputs(
     max_body_size=MAX_SKILL_BYTES + 64 * 1024,
 )
 async def register_skills(
-    file: Annotated[UploadFile, File()], system_id: SystemDep
+    file: Annotated[
+        UploadFile, File(description="A ZIP archive or an exact SKILL.md filename.")
+    ],
+    system_id: SystemDep,
 ) -> SkillRegistration:
     content = await file.read(MAX_SKILL_BYTES + 1)
     if len(content) > MAX_SKILL_BYTES:
@@ -152,5 +163,5 @@ async def download_input(
 
 
 @router.get("/harness/skill/{skill_id}", response_class=FileResponse)
-async def download_skill(skill_id: UUID, system_id: SystemDep) -> FileResponse:
+async def download_skill(skill_id: UUID, system_id: SystemDep) -> Response:
     return await skill_download(system_id, skill_id)
