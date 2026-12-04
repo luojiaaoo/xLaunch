@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
+from traceback import format_exception
 
 from anyio import CancelScope, create_memory_object_stream, fail_after
 from asyncer import create_task_group
@@ -17,6 +18,7 @@ from xlaunch.harness.run_request import HarnessRequest
 from xlaunch.harness.worker_client import (
     OutputFilesRequired,
     StructuredOutputRequired,
+    WorkerExecutionError,
     execute_worker,
 )
 from xlaunch.settings import Settings
@@ -85,7 +87,7 @@ class HarnessRun:
     ) -> None:
         await self._emit("run.started")
         sandbox = None
-        error = None
+        failure: tuple[str, Exception] | None = None
         stage = "sandbox_start_failed"
         try:
             # 创建期间遇到断连时，等待 SDK 返回沙箱实例或完成失败清理。
@@ -119,12 +121,12 @@ class HarnessRun:
                 skills=skills,
                 inputs=inputs,
             )
-        except StructuredOutputRequired:
-            error = "structured_output_required"
-        except OutputFilesRequired:
-            error = "output_files_required"
+        except StructuredOutputRequired as exc:
+            failure = ("structured_output_required", exc)
+        except OutputFilesRequired as exc:
+            failure = ("output_files_required", exc)
         except Exception as exc:  # noqa: BLE001 - 将运行失败作为事件发给客户端。
-            error = stage
+            failure = (stage, exc)
             logger.warning(
                 "Harness run failed (run_id={}, stage={}, exception={}, request_id={})",
                 self.id,
@@ -139,7 +141,8 @@ class HarnessRun:
                     with fail_after(15, shield=True):
                         await sandbox.destroy()
                 except Exception as exc:  # noqa: BLE001 - 优先保留原始运行错误。
-                    error = error or "sandbox_cleanup_failed"
+                    if failure is None:
+                        failure = ("sandbox_cleanup_failed", exc)
                     logger.warning(
                         "Sandbox cleanup failed (run_id={}, sandbox_id={}, exception={})",
                         self.id,
@@ -148,7 +151,23 @@ class HarnessRun:
                     )
 
         # 请求远端清理后再发送终态，清理失败也会通过事件报告。
-        if error is not None:
-            await self._emit("run.error", {"code": error})
+        if failure is not None:
+            code, exc = failure
+            reason = str(exc).strip() or type(exc).__name__
+            stack = exc.stderr if isinstance(exc, WorkerExecutionError) else ""
+            if not stack:
+                stack = "".join(format_exception(exc)).rstrip()
+            secrets = {
+                settings.model.api_key.get_secret_value().strip(),
+                settings.sandbox.api_key.get_secret_value(),
+            }
+            for server in (request.mcp or {}).values():
+                secrets.update(server.headers.values())
+            for secret in sorted(secrets - {""}, key=len, reverse=True):
+                reason = reason.replace(secret, "[redacted]")
+                stack = stack.replace(secret, "[redacted]")
+            await self._emit(
+                "run.error", {"code": code, "reason": reason, "traceback": stack}
+            )
         else:
             await self._emit("run.completed")

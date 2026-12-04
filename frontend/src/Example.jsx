@@ -9,6 +9,11 @@ const eventLimit = 200
 const eventTime = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hourCycle: 'h23',
 })
+const dependencyFields = [
+  { manager: 'apt', label: 'APT 系统包', example: 'ffmpeg' },
+  { manager: 'python', label: 'Python 包', example: 'pandas>=2,<3' },
+  { manager: 'npm', label: 'npm 包', example: 'sharp@^0.34' },
+]
 
 const briefing = new File([
   '任务：查询 XSCT 的最新大模型榜单。使用 MCP 的实时数据，选取可核实的前五名并标注榜单来源。',
@@ -154,6 +159,12 @@ export function Example({ systemOptions, onSettled, onExpired }) {
       const mcp = values.mcp?.trim() ? JSON.parse(values.mcp) : undefined
       const schema = values.schema?.trim() ? JSON.parse(values.schema) : undefined
       const outputPaths = values.output_paths?.split(/\r?\n/).map((path) => path.trim()).filter(Boolean)
+      const init = {}
+      for (const { manager } of dependencyFields) {
+        const packages = values.init?.[manager]?.split(/\r?\n/).map((name) => name.trim()).filter(Boolean)
+        if (packages?.length) init[manager] = packages
+      }
+      const managers = Object.keys(init)
       const selectedInputs = inputFiles.length ? inputFiles.map((file) => file.originFileObj ?? file)
         : values.use_example_files ? [briefing] : []
       const selectedSkill = skillFiles[0]?.originFileObj ?? skillFiles[0] ?? (values.use_example_files ? skill : null)
@@ -183,6 +194,7 @@ export function Example({ systemOptions, onSettled, onExpired }) {
           user_id: values.user_id.trim(),
           prompt: values.prompt,
           output_paths: outputPaths?.length ? outputPaths : undefined,
+          init: managers.length ? init : undefined,
         },
         signal,
       })
@@ -199,7 +211,13 @@ export function Example({ systemOptions, onSettled, onExpired }) {
             setResult((current) => ({ ...current, run_id: data.run_id }))
             break
           case 'sandbox.ready':
-            setStatus('模型运行中')
+            setStatus(managers.length ? '正在准备沙箱依赖' : '模型运行中')
+            break
+          case 'dependencies.started':
+            setStatus(`正在安装 ${data.manager} 依赖`)
+            break
+          case 'dependencies.completed':
+            if (data.manager === managers.at(-1)) setStatus('模型运行中')
             break
           case 'output.structured': {
             const structured = JSON.stringify(JSON.parse(data.data), null, 2)
@@ -288,6 +306,17 @@ export function Example({ systemOptions, onSettled, onExpired }) {
               files={skillFiles} onChange={setSkillFiles} onPreview={previewFile} />
           </Form.Item>
         </div>
+        <fieldset className="example-dependencies">
+          <legend>沙箱依赖</legend>
+          <p className="example-default">每行一个包，可填写版本约束。依赖会在测试开始时预装。</p>
+          <div className="example-dependency-fields">
+            {dependencyFields.map(({ manager, label, example }) => (
+              <Form.Item key={manager} name={['init', manager]} label={label}>
+                <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder={example} spellCheck={false} />
+              </Form.Item>
+            ))}
+          </div>
+        </fieldset>
         <Form.Item name="prompt" label="任务提示词" rules={[{ required: true, whitespace: true }]}>
           <Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} />
         </Form.Item>

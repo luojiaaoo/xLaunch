@@ -8,7 +8,6 @@ from urllib.parse import quote
 
 from anyio import Path as AsyncPath
 from anyio import fail_after
-from loguru import logger
 from opensandbox import Sandbox
 from opensandbox.models.execd import ExecutionHandlers, OutputMessage, RunCommandOpts
 from opensandbox.models.filesystem import WriteEntry
@@ -29,7 +28,14 @@ from xlaunch.storage.skills import SkillBundle
 
 RUN_TIMEOUT = timedelta(minutes=3)
 MAX_WORKER_EVENT = 8 * 1024 * 1024
+MAX_WORKER_STDERR = 16_384
 WORKER_DIR = "/opt/xlaunch"
+
+
+class WorkerExecutionError(RuntimeError):
+    def __init__(self, reason: str, stderr: str) -> None:
+        super().__init__(reason)
+        self.stderr = stderr
 
 
 class StructuredOutputRequired(RuntimeError):
@@ -84,6 +90,7 @@ async def execute_worker(
         )
     await sandbox.files.write_files(entries)
     fragments: list[str] = []
+    stderr_tail = ""
     pending_size = 0
     worker_done = False
     has_structured_output = False
@@ -143,9 +150,12 @@ async def execute_worker(
             else:
                 await emit(event.type, event.data)
 
-    async def stderr(_: OutputMessage) -> None:
-        # Worker 诊断可能包含模型请求内容，服务日志只记录输出发生。
-        logger.debug("Harness worker wrote to stderr (run_id={})", run_id)
+    async def stderr(output: OutputMessage) -> None:
+        nonlocal stderr_tail
+        # Python 的异常类型和消息通常在堆栈末尾。
+        stderr_tail = (stderr_tail + output.text[-MAX_WORKER_STDERR:])[
+            -MAX_WORKER_STDERR:
+        ]
 
     # 本地超时留出少量余量，让远端先终止命令并返回退出状态。
     with fail_after(RUN_TIMEOUT.total_seconds() + 5):
@@ -166,9 +176,20 @@ async def execute_worker(
                 on_stdout=stdout, on_stderr=stderr, skip_accumulation=True
             ),
         )
-    if execution.exit_code != 0 or fragments or not worker_done:
-        raise RuntimeError(f"Worker did not complete (exit_code={execution.exit_code})")
+    if execution.error is not None or execution.exit_code != 0:
+        reason = f"Worker command failed (exit_code={execution.exit_code})"
+        if execution.error is not None:
+            reason = f"{reason}: {execution.error.name}: {execution.error.value}"
+        raise WorkerExecutionError(reason, stderr_tail.strip())
+    if fragments:
+        raise WorkerExecutionError(
+            "Worker ended with an incomplete event.", stderr_tail.strip()
+        )
+    if not worker_done:
+        raise WorkerExecutionError(
+            "Worker exited without sending worker.done.", stderr_tail.strip()
+        )
     if request.output_schema is not None and not has_structured_output:
-        raise StructuredOutputRequired
+        raise StructuredOutputRequired("Worker did not submit valid structured output.")
     if remaining_files:
-        raise OutputFilesRequired
+        raise OutputFilesRequired("Worker did not submit all requested output files.")
