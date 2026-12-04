@@ -12,9 +12,9 @@ INITIAL_PASSWORD_FILE = "/nexus-data/admin.password"
 ADMIN_PASSWORD_FILE = "/nexus-data/xlaunch-admin.password"
 PROXIES = {
     "pypi": {
-        "pypi-tuna": "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/",
-        "pypi-nju": "https://mirror.nju.edu.cn/pypi/web/simple/",
-        "pypi-ustc": "https://mirrors.ustc.edu.cn/pypi/simple/",
+        "pypi-tuna": "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/",
+        "pypi-nju": "https://mirror.nju.edu.cn/pypi/web/",
+        "pypi-ustc": "https://mirrors.ustc.edu.cn/pypi/",
         "pypi-proxy": "https://pypi.org/",
     },
     "npm": {
@@ -99,55 +99,68 @@ def admin_password():
     return password
 
 
-def ensure_repository(repositories, password, format_name, kind, name, config):
+def ensure_repository(
+    repositories, password, format_name, kind, name, config, *, create_defaults=None
+):
+    path = f"repositories/{format_name}/{kind}"
     existing = repositories.get(name)
     if existing:
         if existing["format"] != format_name or existing["type"] != kind:
             raise RuntimeError(
-                f"Nexus repository {name} already has a different format."
+                f"Nexus repository {name} already has a different format or type."
             )
-        return
-
-    request(
-        f"repositories/{format_name}/{kind}",
-        method="POST",
-        password=password,
-        body={
+        path = f"{path}/{name}"
+        body = request(path, password=password)
+        for field in ("format", "type", "url"):
+            body.pop(field, None)
+        method = "PUT"
+    else:
+        body = {
             "name": name,
             "online": True,
             "storage": {
                 "blobStoreName": "default",
                 "strictContentTypeValidation": True,
             },
-            **config,
-        },
-    )
+            **(create_defaults or {}),
+        }
+        method = "POST"
+
+    changed = False
+    for section, settings in config.items():
+        current = body.get(section) or {}
+        updated = {**current, **settings}
+        if updated != current:
+            body[section] = updated
+            changed = True
+
+    if not existing or changed:
+        request(path, method=method, password=password, body=body)
+        print(f"Nexus repository {name}: {method}")
 
 
 def main():
-    if repositories_ready():
-        return
-
     password = admin_password()
     repositories = {
         entry["name"]: entry for entry in request("repositories", password=password)
     }
 
-    # 仓库组按这里的顺序查询镜像，最后包含对应的官方源。
+    # 仓库组按这里的顺序排列成员，最后包含对应的官方源。
     for format_name, proxies in PROXIES.items():
         for name, upstream in proxies.items():
+            config = {"proxy": {"remoteUrl": upstream}}
+            if format_name == "pypi":
+                # Nexus 会将 Remote Index Path 拼接到代理地址后面。
+                config["pypi"] = {"suffix": "/simple"}
             ensure_repository(
                 repositories,
                 password,
                 format_name,
                 "proxy",
                 name,
-                {
-                    "proxy": {
-                        "remoteUrl": upstream,
-                        "contentMaxAge": -1,
-                        "metadataMaxAge": 60,
-                    },
+                config,
+                create_defaults={
+                    "proxy": {"contentMaxAge": -1, "metadataMaxAge": 60},
                     "negativeCache": {"enabled": True, "timeToLive": 5},
                     "httpClient": {"blocked": False, "autoBlock": True},
                 },
