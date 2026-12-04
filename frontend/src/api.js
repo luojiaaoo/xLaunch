@@ -20,6 +20,14 @@ export async function request(path, { body, method, signal } = {}) {
 }
 
 export function downloadUrl(recordId, type, filename) {
-  const path = filename?.split('/').map(encodeURIComponent).join('/')
+  const path = filename ? encodePath(filename) : ''
   return `/api/admin/runs/${recordId}/${type}${path ? `/${path}` : ''}`
+}
+
+export function encodePath(path) {
+  return path.split('/').map(encodeURIComponent).join('/')
+}
+
+export function outputPath(reference) {
+  return reference.slice(reference.indexOf('/') + 1)
 }

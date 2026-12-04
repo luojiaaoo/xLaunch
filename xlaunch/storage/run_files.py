@@ -1,24 +1,23 @@
-"""保存和查找 Harness 运行的输入附件与输出归档。"""
+"""保存和查找 Harness 运行的输入附件与输出文件。"""
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
+from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 from typing import BinaryIO
 from uuid import uuid4
-from zipfile import ZIP_DEFLATED, ZipFile
 
-from anyio import CancelScope
 from anyio import Path as AsyncPath
 from asyncer import asyncify
 
-from harness_worker.protocol import ArchiveOutput, validate_workspace_path
+from harness_worker.protocol import validate_workspace_path
 from xlaunch.settings import PathsConfig, load_paths_config
 
 MAX_INPUT_BYTES = 32 * 1024 * 1024
 MAX_INPUT_FILES = 128
-MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
+MAX_OUTPUT_BYTES = 32 * 1024 * 1024
 
 
 class InvalidInputUpload(ValueError):
@@ -80,50 +79,46 @@ async def find_inputs(system_id: str, run_id: str) -> dict[str, Path] | None:
 async def save_output(
     system_id: str,
     run_id: str,
-    files: ArchiveOutput,
+    filename: str,
     *,
+    max_bytes: int,
     read_file: Callable[[str], Awaitable[AsyncGenerator[bytes, None]]],
-) -> str:
+) -> tuple[str, int]:
     paths = await load_paths_config()
-    directory = AsyncPath(paths.archives) / system_id / run_id / "output"
+    directory = AsyncPath(paths.archives) / system_id / run_id / "output" / "files"
     await directory.mkdir(parents=True, exist_ok=True)
-    target = directory / files.filename
-    temporary = directory / f".{uuid4().hex}.part"
+    output_id = uuid4().hex
     size = 0
-    try:
-        with ZipFile(str(temporary), "x", compression=ZIP_DEFLATED) as archive:
-            for name in dict.fromkeys(files.paths):
-                async with aclosing(await read_file(name)) as chunks:
-                    with archive.open(name, "w") as member:
-                        write = asyncify(member.write)
-                        async for chunk in chunks:
-                            size += len(chunk)
-                            if size > MAX_ARCHIVE_BYTES:
-                                raise RuntimeError("Archive input exceeds 32 MiB.")
-                            await write(chunk)
-        if (await temporary.stat()).st_size > MAX_ARCHIVE_BYTES:
-            raise RuntimeError("ZIP archive exceeds 32 MiB.")
-        # 同一个 run_id 可以再次运行。原子创建下载文件以保留已有输出。
-        try:
-            await target.hardlink_to(temporary)
-        except FileExistsError:
-            suffix = f"-{uuid4().hex}.zip"
-            # 同时遵守归档名字符上限和文件系统的 UTF-8 字节上限。
-            stem = target.stem[: 128 - len(suffix)]
-            stem = stem.encode("utf-8")[: 255 - len(suffix)].decode("utf-8", "ignore")
-            target = directory / f"{stem}{suffix}"
-            await target.hardlink_to(temporary)
-        return target.name
-    finally:
-        with CancelScope(shield=True):
-            await temporary.unlink(missing_ok=True)
+    with TemporaryDirectory(dir=directory) as staging:
+        pending = AsyncPath(staging) / output_id
+        await pending.mkdir()
+        # 工作区路径保留在下载地址中，宿主机文件名使用固定长度的摘要。
+        destination = pending / sha256(filename.encode()).hexdigest()
+        async with (
+            await destination.open("xb") as target,
+            aclosing(await read_file(filename)) as chunks,
+        ):
+            async for chunk in chunks:
+                size += len(chunk)
+                if size > max_bytes:
+                    raise RuntimeError("Output files exceed 32 MiB.")
+                await target.write(chunk)
+        await pending.rename(directory / output_id)
+    return f"{output_id}/{filename}", size
 
 
-async def find_output(system_id: str, run_id: str, filename: str) -> AsyncPath | None:
+async def find_output(system_id: str, run_id: str, reference: str) -> AsyncPath | None:
     paths = await load_paths_config()
     root = (await AsyncPath(paths.archives).resolve()) / system_id
-    for directory in (root / run_id / "output", root / run_id):
-        path = directory / filename
-        if await path.resolve() == path and await path.is_file():
-            return path
+    output_id, filename = reference.split("/", 1)
+    path = (
+        root
+        / run_id
+        / "output"
+        / "files"
+        / output_id
+        / sha256(filename.encode()).hexdigest()
+    )
+    if await path.resolve() == path and await path.is_file():
+        return path
     return None

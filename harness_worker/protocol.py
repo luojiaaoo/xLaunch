@@ -26,12 +26,6 @@ REQUEST_FILE = f"{RUNTIME_DIR}/request.json"
 
 FileName = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 FileText = Annotated[str, StringConstraints(max_length=32_768)]
-ArchiveName = Annotated[
-    str,
-    StringConstraints(
-        pattern=r'^[^.\s/\\:*?"<>|\x00-\x1f\x7f][^/\\:*?"<>|\x00-\x1f\x7f]{0,123}\.zip$'
-    ),
-]
 
 
 def validate_workspace_path(name: str) -> str:
@@ -43,7 +37,19 @@ def validate_workspace_path(name: str) -> str:
 
 
 WorkspacePath = Annotated[FileName, AfterValidator(validate_workspace_path)]
-ArchivePaths = Annotated[list[WorkspacePath], Field(min_length=1, max_length=128)]
+OutputPaths = Annotated[list[WorkspacePath], Field(min_length=1, max_length=128)]
+
+
+def validate_output_reference(name: str) -> str:
+    validate_workspace_path(name.split("/", 1)[1])
+    return name
+
+
+OutputFileReference = Annotated[
+    str,
+    StringConstraints(pattern=r"^[0-9a-f]{32}/", max_length=289),
+    AfterValidator(validate_output_reference),
+]
 
 
 def validate_file_tree[T](files: dict[str, T]) -> dict[str, T]:
@@ -117,10 +123,9 @@ class RunRequest(BaseModel):
     prompt: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16_000)
     ]
-    files: dict[FileName, FileText] = Field(default_factory=dict, max_length=8)
-    archive_paths: ArchivePaths | None = Field(
+    output_paths: OutputPaths | None = Field(
         default=None,
-        description="传入时，archive_files 必须归档这份工作区相对文件路径清单，顺序不限。",
+        description="需要逐个提交的工作区相对文件路径，顺序不限。",
     )
     output_schema: dict[str, JsonValue] | bool | None = Field(
         default=None, alias="schema"
@@ -141,20 +146,12 @@ class RunRequest(BaseModel):
                 raise ValueError(f"Invalid JSON Schema: {exc.message}") from exc
         return schema
 
-    @field_validator("archive_paths")
+    @field_validator("output_paths")
     @classmethod
-    def unique_archive_paths(cls, paths: list[str] | None) -> list[str] | None:
+    def unique_output_paths(cls, paths: list[str] | None) -> list[str] | None:
         if paths is not None and len(set(paths)) != len(paths):
-            raise ValueError("Archive paths must not contain duplicates.")
+            raise ValueError("Output paths must not contain duplicates.")
         return paths
-
-    @field_validator("files")
-    @classmethod
-    def relative_paths(cls, files: dict[str, str]) -> dict[str, str]:
-        # 请求里的路径统一使用 POSIX 相对路径，因为文件会写入 Linux 沙箱。
-        for name in files:
-            validate_workspace_path(name)
-        return validate_file_tree(files)
 
 
 class WorkerRequest(RunRequest):
@@ -163,11 +160,10 @@ class WorkerRequest(RunRequest):
     attachments: list[WorkspacePath] | None = None
 
 
-class ArchiveOutput(BaseModel):
-    """Worker 确认存在、需要由 API 取回的工作区文件。"""
+class OutputFile(BaseModel):
+    """Worker 确认存在、需要由 API 取回的单个工作区文件。"""
 
-    filename: ArchiveName
-    paths: ArchivePaths
+    path: WorkspacePath
 
 
 class WorkerEvent(BaseModel):
@@ -180,7 +176,7 @@ class WorkerEvent(BaseModel):
         "tool.started",
         "tool.completed",
         "output.structured",
-        "output.archive",
+        "output.file",
         "worker.done",
     ]
     data: dict[str, JsonValue] = Field(default_factory=dict)

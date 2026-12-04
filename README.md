@@ -11,7 +11,7 @@ API 应用和进程入口分别是 `xlaunch/app.py` 和 `xlaunch/__main__.py`，
 - `xlaunch/api/` 提供 Harness 和管理台路由、认证、请求数据库会话与下载响应。
 - `xlaunch/harness/` 定义运行参数、编排沙箱生命周期、安装依赖并与 Worker 通信。
 - `xlaunch/db/` 定义 SQLite 表、启动初始化和运行记录写入。
-- `xlaunch/storage/` 保存和查找上传附件、输出归档和技能包。
+- `xlaunch/storage/` 保存和查找输入文件、输出文件和技能包。
 
 ## 使用 Docker Compose 启动
 
@@ -49,19 +49,19 @@ Compose 将 `xlaunch/xlaunch.toml` 以只读方式挂载到 API 容器中。各 
 
 ```powershell
 $auth = "Authorization: Bearer $env:HARNESS_JWT"
-'{"user_id":"u-42","prompt":"Read notes.txt and summarize it in one sentence.","files":{"notes.txt":"The prototype is running in Docker."}}' |
+'{"user_id":"u-42","prompt":"Summarize this note in one sentence: The prototype is running in Docker."}' |
   curl.exe -N http://127.0.0.1:8000/api/harness -H $auth -H "Content-Type: application/json" --data-binary "@-"
 ```
 
-请求体中的 `user_id` 用于调用跟踪和历史筛选，接受最多 128 个字符的字符串，可省略。管理台支持同时按系统、用户 ID 和运行状态筛选。每次进入运行的调用有独立历史记录，复用同一个上传 `run_id` 时也会生成新记录。详情包含输入、技能包、MCP JSON、附件、归档、结构化结果和最后的 `content` 块。管理台下载使用登录后发放的 JWT Cookie。
+请求体中的 `user_id` 用于调用跟踪和历史筛选，接受最多 128 个字符的字符串，可省略。管理台支持同时按系统、用户 ID 和运行状态筛选。每次进入运行的调用有独立历史记录，复用同一个上传 `run_id` 时也会生成新记录。详情包含请求参数、技能包、MCP JSON、输入文件、输出文件、结构化结果和最后的 `content` 块。管理台下载使用登录后发放的 JWT Cookie。
 
-在「测试案例」选择已注册的系统后，点击「运行测试」会自动获取临时系统 JWT，上传示例附件和技能，并调用 XSCT 的 Streamable HTTP MCP 查询榜单。右侧「测试结果」的「归档文件」提供 ZIP 下载，默认包含榜单明细 `leaderboard.md` 和榜单摘要 `leaderboard-summary.md`。「结构化输出」在归档下方显示来源和排名的 JSON。页面可替换输入文件和技能包，也可编辑提示词、MCP 配置和 JSON Schema。默认调用以 `leaderboard-demo` 作为用户 ID 写入历史。
+在「测试案例」选择已注册的系统后，点击「运行测试」会自动获取临时系统 JWT。默认示例调用 XSCT 的 Streamable HTTP MCP 查询榜单，生成榜单明细 `leaderboard.md` 和榜单摘要 `leaderboard-summary.md`。右侧「测试结果」收到实际产物后，会在「输出文件」中提供逐个下载的链接，并在「结构化输出」中显示来源和排名的 JSON。点击「实时事件流」可查看运行事件及其数据。可关闭默认示例文件、上传自己的附件或技能，并编辑提示词与输出文件路径。MCP 配置、JSON Schema 和输出文件路径均可留空。默认调用以 `leaderboard-demo` 作为用户 ID 写入历史。
 
 SQLite 默认保存在 `./data/db/harness.sqlite3`，Compose 挂载该目录。系统密钥、调用输入和 MCP 认证头会随历史持久化。API 容器运行 4 个 Uvicorn worker。容器启动时会在启动 worker 之前把上次服务遗留的运行中记录标记为已取消。管理台会话在任一 worker 上都可验证，修改管理员密码或签名密钥后需要重新登录。
 
 SQLite 3.51.3 起启用 WAL。较早的版本使用回滚日志，以避开旧版 WAL 在并发写入时的已知缺陷。
 
-附件和技能按系统存放在各自路径下的 `<system_id>/`。升级时，为历史文件选定所属系统，将已有归档目录和技能文件移动到该系统目录下，保留原 `run_id` 和技能 UUID 即可继续使用。升级前的调用没有历史记录可导入。
+输入和输出文件按系统与运行 ID 存放，技能文件按系统存放。
 
 ## 依赖缓存
 
@@ -74,7 +74,7 @@ Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 
 
 ## 请求和事件
 
-`prompt` 是必填文本。`files` 可选，以相对路径为键、文本内容为值，最多 8 个文件。工作区提供目录列表、查找文件、内容搜索、读取、写入、局部替换和删除工具。每个请求有独立工作区，文件随沙箱销毁。
+`prompt` 是必填文本。需要输入文件时，先通过附件接口上传，然后在运行请求中传入返回的 `run_id`。工作区提供目录列表、查找文件、内容搜索、读取、写入、局部替换和删除工具。每个请求有独立工作区，文件随沙箱销毁。
 
 ### 上传输入附件
 
@@ -86,20 +86,20 @@ $upload = curl.exe -fsS -H $auth -F "files=@notes.txt" -F "files=@table.xlsx" ht
   curl.exe -N http://127.0.0.1:8000/api/harness -H $auth -H "Content-Type: application/json" --data-binary "@-"
 ```
 
-在 Harness 请求中传入该 `run_id` 后，SSE 沿用同一个 ID。每次运行将附件传入新沙箱的 `/runtime/workspace`，并在提示词中列出附件路径。附件与内联 `files` 路径冲突时返回 HTTP 422，找不到对应输入目录时返回 HTTP 404。
+在 Harness 请求中传入该 `run_id` 后，SSE 沿用同一个 ID。每次运行将附件传入新沙箱的 `/runtime/workspace`，并在提示词中列出附件路径。找不到对应输入目录时返回 HTTP 404。
 
 ### 注入技能
 
-调用 `POST /api/harness/skills`，用 `multipart/form-data` 的 `file` 字段上传一个 ZIP 或单个 `SKILL.md`。ZIP 必须至少包含一个 `SKILL.md`，可以放在 ZIP 根目录或技能子目录里。参考资料和脚本放在同一个技能目录内，注入时保留相对路径。
+调用 `POST /api/harness/skill`，用 `multipart/form-data` 的 `file` 字段上传一个 ZIP 或单个 `SKILL.md`。ZIP 必须至少包含一个 `SKILL.md`，可以放在 ZIP 根目录或技能子目录里。参考资料和脚本放在同一个技能目录内，注入时保留相对路径。
 
 ```powershell
-curl.exe -H $auth -F "file=@report-style.zip" http://127.0.0.1:8000/api/harness/skills
-curl.exe -H $auth -F "file=@SKILL.md" http://127.0.0.1:8000/api/harness/skills
+curl.exe -H $auth -F "file=@report-style.zip" http://127.0.0.1:8000/api/harness/skill
+curl.exe -H $auth -F "file=@SKILL.md" http://127.0.0.1:8000/api/harness/skill
 ```
 
 每个 `SKILL.md` 都必须是 UTF-8，且以 `---` 包围的 YAML 头开头。`name` 和 `description` 都必填。`name` 使用小写字母、数字和连字符，最多 64 个字符。`description` 最多 1,024 个字符。服务以 `name` 作为注入时的技能目录名。ZIP 最多包含 128 个文件，上传大小和解压总大小上限均为 32 MiB，单个 `SKILL.md` 最大 128 KiB。
 
-校验失败返回 HTTP 422。上传成功返回 HTTP 201 和 `{"skill_id":"<uuid>"}`，原文件保存到 `./data/skills/<system_id>/<uuid>`。在 `POST /api/harness` 的 JSON 请求体传入 `"skill_id": "<uuid>"` 即可加载对应技能。相同系统可调用 `GET /api/harness/skills/<uuid>` 下载原件。该系统不存在此 UUID 时返回 HTTP 404。
+校验失败返回 HTTP 422。上传成功返回 HTTP 201 和 `{"skill_id":"<uuid>"}`，原文件保存到 `./data/skills/<system_id>/<uuid>`。在 `POST /api/harness` 的 JSON 请求体传入 `"skill_id": "<uuid>"` 即可加载对应技能。相同系统可调用 `GET /api/harness/skill/<uuid>` 下载原件。该系统不存在此 UUID 时返回 HTTP 404。
 
 ### 注入 MCP 工具
 
@@ -125,8 +125,7 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 
 ```json
 {
-  "prompt": "读取 notes.txt 并总结",
-  "files": {"notes.txt": "初始化示例"},
+  "prompt": "用 jq 提取 JSON {\"status\":\"ready\"} 中的 status 字段",
   "init": {
     "apt": ["jq"],
     "python": ["requests==2.32.5"],
@@ -139,13 +138,12 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 
 `schema` 可选，接受 JSON Schema Draft 2020-12。传入时，Agent 必须调用 `output_structured_data`。根类型是 `object` 的 schema 直接定义工具的参数对象。非对象值，以及通过 `patternProperties` 声明字段并禁止额外字段的对象，由工具的 `data` 参数承载。工具按传入的完整 schema 校验结果。通过校验后，API 在 `output.structured` 的 `data` 字段发送序列化后的 JSON 字符串。如果运行结束前没有通过校验的数据，终态是 `run.error`，错误码为 `structured_output_required`。
 
-`archive_paths` 可选，接受 1 至 128 个互不重复的工作区相对文件路径。传入时，提示词会要求 Agent 在一次 `archive_files` 调用中提交完整清单，顺序不限。路径多了、少了、重复或对应文件缺失时，工具会向 Agent 返回错误以便重试。Worker 正常结束时仍没有符合清单的归档，API 会返回 `archive_required`。省略 `archive_paths` 表示用户无文件制品要求，`archive_files` 会向 Agent 返回错误。
+`output_paths` 可选，接受 1 至 128 个互不重复的工作区相对文件路径。Agent 为每份文件调用一次 `output_file`，顺序不限。工具会拒绝清单外、重复提交和不存在的文件。Worker 结束时仍有文件未提交，API 会返回 `output_files_required`。无需文件输出时省略 `output_paths`。
 
 ```json
 {
-  "prompt": "总结 notes.txt，并将原文件归档为 notes.zip。",
-  "files": {"notes.txt": "项目已完成验收。"},
-  "archive_paths": ["notes.txt"],
+  "prompt": "将「项目已完成验收」写成一句摘要，保存到 summary.md 并提交该文件。",
+  "output_paths": ["summary.md"],
   "schema": {
     "type": "object",
     "properties": {"summary": {"type": "string"}},
@@ -155,7 +153,7 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 }
 ```
 
-`archive_files` 接收工作区相对文件路径和以 `.zip` 结尾的文件名，支持中文文件名。Worker 检查文件是否存在，并将缺失错误反馈给 Agent 以便重试。API 通过 OpenSandbox 文件接口逐个读取已确认的文件，在宿主机的 `./data/archives/<system_id>/<run_id>/output/<filename>` 生成 ZIP，保存成功后通过 `archive.ready` 发送文件名和下载链接。同一个 `run_id` 再次产出同名 ZIP 时，新文件名会加上唯一后缀。单个归档的原始文件总大小和 ZIP 大小上限均为 32 MiB。下载地址 `GET /api/harness/archives/<run_id>/<filename>` 需要所属系统的 Bearer JWT。
+API 通过 OpenSandbox 读取并保存每份文件的原始内容。每份文件保存成功后发出一条 `output.ready`，下载地址为 `GET /api/harness/output/<run_id>/<reference>`，需要所属系统的 Bearer JWT。每次运行的输出文件总大小上限为 32 MiB。同一 `run_id` 的重复运行独立保存各次产物。
 
 | SSE 事件 | `data` 字段 |
 | --- | --- |
@@ -168,13 +166,13 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 | `tool.started` | `run_id`、`call_id`、`name`、`arguments`（JSON 对象） |
 | `tool.completed` | `run_id`、`call_id`、`name`、`ok`、`result`（返回文本，抛出异常时为 `null`）、可选的 `error`（异常类型） |
 | `output.structured` | `run_id`、`data`（可解析的 JSON 字符串） |
-| `archive.ready` | `run_id`、`filename`、`url`（相对下载地址） |
+| `output.ready` | `run_id`、`path`（原始工作区相对路径）、`reference`（下载标识）、`url`（相对下载地址） |
 | `run.completed` | `run_id` |
 | `run.error` | `run_id`、`code` |
 
-`tool.started` 和 `tool.completed` 的 `call_id` 沿用模型服务返回的工具调用 ID。`output_structured_data` 和 `archive_files` 的调用参数、返回值和校验错误只交给 Agent。客户端分别通过 `output.structured` 和 `archive.ready` 接收成功提交的结果。
+`tool.started` 和 `tool.completed` 的 `call_id` 沿用模型服务返回的工具调用 ID。`output_structured_data` 和 `output_file` 的调用参数、返回值和校验错误只交给 Agent。客户端分别通过 `output.structured` 和 `output.ready` 接收成功提交的结果。
 
-每轮结束后，请求所需的归档和结构化输出均已通过校验时，Worker 结束运行。未请求这两类交付物时，Worker 在本轮自然结束后退出。还有交付物缺失时，Worker 把缺项和未完成的待办交给 Agent，在同一会话中继续执行，直到交付完成、Agent 调用 `give_up` 或 Worker 达到现有的三分钟运行时限。待办操作、放弃调用和续跑提示仅在 Worker 内部流转。
+每轮结束后，请求所需的文件和结构化输出均已通过校验时，Worker 结束运行。未请求这两类交付物时，Worker 在本轮自然结束后退出。还有交付物缺失时，Worker 把缺项和未完成的待办交给 Agent，在同一会话中继续执行，直到交付完成、Agent 调用 `give_up` 或 Worker 达到现有的三分钟运行时限。待办操作、放弃调用和续跑提示仅在 Worker 内部流转。
 
 思考或正文块结束就发送，工具调用开始和结束时也各自立即发送事件。模型返回可读思考时才会发送 `reasoning`。客户端可按 `call_id` 关联同一次工具调用，在收到 `run.completed` 或 `run.error` 后结束处理。浏览器可用 `fetch` 发送 POST 并读取响应流。
 

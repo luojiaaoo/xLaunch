@@ -59,7 +59,10 @@
 .example-result { width: 100%; overflow-wrap: anywhere; }
 .example-result pre { margin: 0; }
 .example-result h3 { margin: 0 0 8px; font-size: 14px; }
-.example-archive-files { margin: 0 0 8px; padding-inline-start: 20px; }
+.example-event { border-bottom: 1px solid #dee6f0; }
+.example-event summary { cursor: pointer; padding: 8px 0; }
+.example-event time { float: right; color: #52617a; font-variant-numeric: tabular-nums; }
+.example-event pre { margin: 4px 0 8px; max-height: 320px; overflow: auto; }
 pre {
   background: #f6f8fc;
   border: 1px solid #dee6f0;

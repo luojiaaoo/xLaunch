@@ -30,6 +30,6 @@ class RunRecord(SQLModel, table=True):
     skill_id: str | None = None
     mcp_json: str | None = None
     input_files: list[str] = Field(default_factory=list, sa_type=JSON)
-    archives: list[str] = Field(default_factory=list, sa_type=JSON)
+    output_files: list[str] = Field(default_factory=list, sa_type=JSON)
     structured_output: str | None = None
     content: str | None = None

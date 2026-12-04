@@ -7,7 +7,7 @@ import {
   ApiOutlined, CopyOutlined, DownloadOutlined, ExperimentOutlined, EyeInvisibleOutlined,
   EyeOutlined, HistoryOutlined, LogoutOutlined, PlusOutlined, ReloadOutlined, RocketOutlined,
 } from '@ant-design/icons'
-import { downloadUrl, request } from './api'
+import { downloadUrl, outputPath, request } from './api'
 import { Example } from './Example'
 
 const statuses = {
@@ -170,7 +170,7 @@ function FileLinks({ id, type, files }) {
     <Space wrap>
       {files.map((filename) => (
         <Button key={filename} icon={<DownloadOutlined />} size="small" href={downloadUrl(id, type, filename)} download>
-          {filename}
+          {type === 'output' ? outputPath(filename) : filename}
         </Button>
       ))}
     </Space>
@@ -211,8 +211,8 @@ function RunDetails({ recordId, systems, onClose, onError }) {
                 {detail.skill_id}
               </Button>
             ) : '—' },
-            { label: '输入文件', children: <FileLinks id={detail.id} type="input" files={[...detail.input_files, ...detail.inline_files]} /> },
-            { label: '归档文件', children: <FileLinks id={detail.id} type="archives" files={detail.archives} /> },
+            { label: '输入文件', children: <FileLinks id={detail.id} type="input" files={detail.input_files} /> },
+            { label: '输出文件', children: <FileLinks id={detail.id} type="output" files={detail.output_files} /> },
           ]} />
           <Tabs items={[
             { key: 'input', label: '输入', children: <JsonBlock value={detail.input_json} /> },

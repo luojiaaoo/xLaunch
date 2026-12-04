@@ -13,12 +13,12 @@ from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel
 
-from harness_worker.protocol import ArchiveName, validate_file_tree
+from harness_worker.protocol import OutputFileReference
 from xlaunch.api.auth import SystemDep
 from xlaunch.api.database import DatabaseDep
 from xlaunch.api.downloads import (
-    archive_download,
     input_download,
+    output_download,
     skill_download,
 )
 from xlaunch.db.run_records import cancel_record, create_record, record_event
@@ -68,14 +68,6 @@ async def start_harness(
         inputs = await find_inputs(system_id, run_id)
         if inputs is None:
             raise HTTPException(status_code=404, detail="Input files not found")
-        if inputs.keys() & request.files.keys():
-            raise HTTPException(
-                status_code=422, detail="Input and inline filenames overlap."
-            )
-        try:
-            validate_file_tree({**inputs, **request.files})
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
     record_id = None
     try:
         with CancelScope(shield=True):
@@ -120,7 +112,7 @@ async def upload_inputs(
 
 
 @router.post(
-    "/harness/skills",
+    "/harness/skill",
     status_code=status.HTTP_201_CREATED,
     max_body_size=MAX_SKILL_BYTES + 64 * 1024,
 )
@@ -146,11 +138,11 @@ async def harness(
         yield ServerSentEvent(event=event, raw_data=dumps(data, ensure_ascii=False))
 
 
-@router.get("/harness/archives/{run_id}/{filename}", response_class=FileResponse)
-async def download_archive(
-    run_id: RunId, filename: ArchiveName, system_id: SystemDep
+@router.get("/harness/output/{run_id}/{reference:path}", response_class=FileResponse)
+async def download_output(
+    run_id: RunId, reference: OutputFileReference, system_id: SystemDep
 ) -> FileResponse:
-    return await archive_download(system_id, run_id, filename)
+    return await output_download(system_id, run_id, reference)
 
 
 @router.get("/harness/input/{run_id}/{filename:path}", response_class=FileResponse)
@@ -160,6 +152,6 @@ async def download_input(
     return await input_download(system_id, run_id, filename)
 
 
-@router.get("/harness/skills/{skill_id}", response_class=FileResponse)
+@router.get("/harness/skill/{skill_id}", response_class=FileResponse)
 async def download_skill(skill_id: UUID, system_id: SystemDep) -> FileResponse:
     return await skill_download(system_id, skill_id)

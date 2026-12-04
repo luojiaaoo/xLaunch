@@ -1,31 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Card, Form, Input, Modal, Select, Space, Tag, Upload } from 'antd'
+import { Alert, Button, Card, Checkbox, Drawer, Form, Input, Modal, Select, Space, Tag, Upload } from 'antd'
 import { DownloadOutlined, PlayCircleOutlined, UploadOutlined } from '@ant-design/icons'
-import { request } from './api'
+import { encodePath, outputPath, request } from './api'
 
 const leaderboardPath = 'leaderboard.md'
 const summaryPath = 'leaderboard-summary.md'
-const archivePaths = [leaderboardPath, summaryPath]
+const eventLimit = 200
+const eventTime = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hourCycle: 'h23',
+})
 
 const briefing = new File([
   '任务：查询 XSCT 的最新大模型榜单。使用 MCP 的实时数据，选取可核实的前五名并标注榜单来源。',
 ], 'briefing.txt', { type: 'text/plain' })
 
 const skill = new File([
-  '---\nname: leaderboard-report\ndescription: 根据 MCP 榜单编写并归档大模型排名报告\n---\n',
+  '---\nname: leaderboard-report\ndescription: 根据 MCP 榜单输出大模型排名报告\n---\n',
   '先读取上传的任务附件，再调用榜单 MCP 工具。\n',
   `在 ${leaderboardPath} 中用表格记录前五名的排名、模型名称和可用分数，并附上来源。\n`,
   `在 ${summaryPath} 中概述榜首、主要发现和数据缺失情况，并附上来源。\n`,
   '调用 output_structured_data 提交来源和排名，核对 JSON 与两份 Markdown 的内容一致。\n',
-  `通过一次 archive_files 调用将 ${leaderboardPath} 和 ${summaryPath} 打包为 leaderboard.zip。\n`,
+  '通过 output_file 逐个提交输出文件。\n',
 ], 'SKILL.md', { type: 'text/markdown' })
 
 const defaults = {
   user_id: 'leaderboard-demo',
+  use_example_files: true,
+  output_paths: [leaderboardPath, summaryPath].join('\n'),
   prompt: '读取上传的任务附件并参考技能说明。调用 XSCT MCP 的 get_leaderboard 查询大模型榜单。'
     + '根据输出 JSON Schema 调用 output_structured_data，提交来源、排名、模型名称和分数，缺失分数填 null。'
-    + `生成 ${leaderboardPath}（前五名明细）和 ${summaryPath}（榜单摘要），`
-    + '使用一次 archive_files 调用将两份文件打包为 leaderboard.zip。最后用几句话汇报结果。',
+    + '在指定的输出文件中分别写入前五名明细和榜单摘要，通过 output_file 逐个提交。最后用几句话汇报结果。',
   mcp: JSON.stringify({ xsct: { type: 'streamable-http', url: 'https://xsct.ai/mcp' } }, null, 2),
   schema: JSON.stringify({
     type: 'object',
@@ -106,7 +110,7 @@ function FilePicker({ accept, fallback, files, onChange, onPreview, multiple }) 
       >
         <Button icon={<UploadOutlined />}>选择文件</Button>
       </Upload>
-      {files.length === 0 && (
+      {fallback && files.length === 0 && (
         <span className="example-default">
           默认使用{' '}
           <Button type="link" className="example-file-preview" disabled={false} onClick={() => onPreview(fallback)}>
@@ -120,6 +124,7 @@ function FilePicker({ accept, fallback, files, onChange, onPreview, multiple }) 
 
 export function Example({ systemOptions, onSettled, onExpired }) {
   const [form] = Form.useForm()
+  const useExampleFiles = Form.useWatch('use_example_files', form) ?? true
   const [inputFiles, setInputFiles] = useState([])
   const [skillFiles, setSkillFiles] = useState([])
   const [preview, setPreview] = useState(null)
@@ -127,6 +132,8 @@ export function Example({ systemOptions, onSettled, onExpired }) {
   const [status, setStatus] = useState('待运行')
   const [result, setResult] = useState({})
   const [error, setError] = useState('')
+  const [events, setEvents] = useState([])
+  const [eventsOpen, setEventsOpen] = useState(false)
   const active = useRef(null)
 
   useEffect(() => () => active.current?.abort(), [])
@@ -141,36 +148,56 @@ export function Example({ systemOptions, onSettled, onExpired }) {
     setRunning(true)
     setError('')
     setResult({})
+    setEvents([])
     const { signal } = controller
     try {
-      const mcp = JSON.parse(values.mcp)
-      const schema = JSON.parse(values.schema)
-      const input = new FormData()
-      const selectedInputs = inputFiles.length ? inputFiles.map((file) => file.originFileObj ?? file) : [briefing]
-      selectedInputs.forEach((file) => input.append('files', file))
+      const mcp = values.mcp?.trim() ? JSON.parse(values.mcp) : undefined
+      const schema = values.schema?.trim() ? JSON.parse(values.schema) : undefined
+      const outputPaths = values.output_paths?.split(/\r?\n/).map((path) => path.trim()).filter(Boolean)
+      const selectedInputs = inputFiles.length ? inputFiles.map((file) => file.originFileObj ?? file)
+        : values.use_example_files ? [briefing] : []
+      const selectedSkill = skillFiles[0]?.originFileObj ?? skillFiles[0] ?? (values.use_example_files ? skill : null)
       setStatus('正在获取系统授权')
       const token = await fetchTestToken(values.system_id, signal)
-      setStatus('正在上传输入文件')
-      const { run_id } = await (await harnessRequest('/input', token, { body: input, signal })).json()
-      setStatus('正在上传技能')
-      const bundle = new FormData()
-      const selectedSkill = skillFiles[0]?.originFileObj ?? skillFiles[0] ?? skill
-      bundle.append('file', selectedSkill)
-      const { skill_id } = await (await harnessRequest('/skills', token, { body: bundle, signal })).json()
-      setResult({ run_id, skill_id, system_id: values.system_id })
+      let runId
+      let skillId
+      if (selectedInputs.length) {
+        setStatus('正在上传输入文件')
+        const input = new FormData()
+        selectedInputs.forEach((file) => input.append('files', file))
+        const { run_id } = await (await harnessRequest('/input', token, { body: input, signal })).json()
+        runId = run_id
+      }
+      if (selectedSkill) {
+        setStatus('正在上传技能')
+        const bundle = new FormData()
+        bundle.append('file', selectedSkill)
+        const { skill_id } = await (await harnessRequest('/skill', token, { body: bundle, signal })).json()
+        skillId = skill_id
+      }
+      setResult({ run_id: runId, skill_id: skillId, system_id: values.system_id })
       setStatus('正在启动运行')
       const response = await harnessRequest('', token, {
         json: {
-          run_id, skill_id, mcp, schema,
+          run_id: runId, skill_id: skillId, mcp, schema,
           user_id: values.user_id.trim(),
           prompt: values.prompt,
-          archive_paths: archivePaths,
+          output_paths: outputPaths?.length ? outputPaths : undefined,
         },
         signal,
       })
       let terminal = false
+      let eventNumber = 0
       await readEvents(response, (event, data) => {
+        const entry = {
+          number: ++eventNumber, time: eventTime.format(new Date()), event,
+          payload: JSON.stringify(data, null, 2),
+        }
+        setEvents((current) => [entry, ...current.slice(0, eventLimit - 1)])
         switch (event) {
+          case 'run.started':
+            setResult((current) => ({ ...current, run_id: data.run_id }))
+            break
           case 'sandbox.ready':
             setStatus('模型运行中')
             break
@@ -184,9 +211,9 @@ export function Example({ systemOptions, onSettled, onExpired }) {
               setResult((current) => ({ ...current, mcpTool: data.name }))
             }
             break
-          case 'archive.ready':
+          case 'output.ready':
             setResult((current) => ({
-              ...current, archives: [...(current.archives ?? []), data.filename],
+              ...current, output_files: [...(current.output_files ?? []), data.reference],
             }))
             break
           case 'content':
@@ -220,15 +247,15 @@ export function Example({ systemOptions, onSettled, onExpired }) {
     }
   }
 
-  async function download(filename) {
+  async function download(reference) {
     try {
-      const path = `/archives/${result.run_id}/${encodeURIComponent(filename)}`
+      const path = `/output/${result.run_id}/${encodePath(reference)}`
       const token = await fetchTestToken(result.system_id)
       const response = await harnessRequest(path, token)
       const url = URL.createObjectURL(await response.blob())
       const link = document.createElement('a')
       link.href = url
-      link.download = filename
+      link.download = outputPath(reference).split('/').at(-1)
       link.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (err) {
@@ -248,21 +275,29 @@ export function Example({ systemOptions, onSettled, onExpired }) {
         <Form.Item name="user_id" label="用户 ID" rules={[{ required: true, whitespace: true, max: 128 }]}>
           <Input />
         </Form.Item>
+        <Form.Item name="use_example_files" valuePropName="checked">
+          <Checkbox>使用默认示例文件</Checkbox>
+        </Form.Item>
         <div className="example-files">
           <Form.Item label="输入文件">
-            <FilePicker multiple fallback={briefing} files={inputFiles} onChange={setInputFiles} onPreview={previewFile} />
+            <FilePicker multiple fallback={useExampleFiles ? briefing : null}
+              files={inputFiles} onChange={setInputFiles} onPreview={previewFile} />
           </Form.Item>
           <Form.Item label="技能文件">
-            <FilePicker accept=".md,.zip" fallback={skill} files={skillFiles} onChange={setSkillFiles} onPreview={previewFile} />
+            <FilePicker accept=".md,.zip" fallback={useExampleFiles ? skill : null}
+              files={skillFiles} onChange={setSkillFiles} onPreview={previewFile} />
           </Form.Item>
         </div>
         <Form.Item name="prompt" label="任务提示词" rules={[{ required: true, whitespace: true }]}>
           <Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} />
         </Form.Item>
-        <Form.Item name="mcp" label="MCP JSON" rules={[{ required: true }]}>
+        <Form.Item name="output_paths" label="输出文件路径">
+          <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="每行一个工作区相对路径，可留空" />
+        </Form.Item>
+        <Form.Item name="mcp" label="MCP JSON">
           <Input.TextArea className="example-json" rows={6} spellCheck={false} />
         </Form.Item>
-        <Form.Item name="schema" label="输出 JSON Schema" rules={[{ required: true }]}>
+        <Form.Item name="schema" label="输出 JSON Schema">
           <Input.TextArea className="example-json" rows={8} spellCheck={false} />
         </Form.Item>
         <Space>
@@ -271,20 +306,24 @@ export function Example({ systemOptions, onSettled, onExpired }) {
           {running && <Button disabled={false} onClick={() => active.current?.abort()}>取消运行</Button>}
         </Space>
       </Form>
-      <Card size="small" title="测试结果" extra={<Tag color={running ? 'processing' : undefined}>{status}</Tag>}>
+      <Card size="small" title="测试结果" extra={
+        <Space size={8}>
+          <Button size="small" type="link" onClick={() => setEventsOpen(true)}>实时事件流</Button>
+          <Tag color={running ? 'processing' : undefined}>{status}</Tag>
+        </Space>
+      }>
         <Space direction="vertical" size="middle" className="example-result">
           {error && <Alert type="error" message={error} showIcon />}
           {result.run_id && <div>Run ID <code>{result.run_id}</code></div>}
           {result.skill_id && <div>技能 ID <code>{result.skill_id}</code></div>}
           {result.mcpTool && <div>MCP 工具 <code>{result.mcpTool}</code></div>}
           <section>
-            <h3>归档文件</h3>
-            <ul className="example-archive-files">
-              {archivePaths.map((path) => <li key={path}><code>{path}</code></li>)}
-            </ul>
-            {result.archives?.length ? <Space wrap>{result.archives.map((filename) => (
-              <Button key={filename} icon={<DownloadOutlined />} onClick={() => download(filename)}>{filename}</Button>
-            ))}</Space> : <span className="example-default">两份文件将打包为 ZIP</span>}
+            <h3>输出文件</h3>
+            {result.output_files?.length ? <Space wrap>{result.output_files.map((reference) => (
+              <Button key={reference} icon={<DownloadOutlined />} onClick={() => download(reference)}>
+                {outputPath(reference)}
+              </Button>
+            ))}</Space> : <span className="example-default">暂无输出文件</span>}
           </section>
           <section>
             <h3>结构化输出</h3>
@@ -295,6 +334,18 @@ export function Example({ systemOptions, onSettled, onExpired }) {
           {result.content != null && <section><h3>最后正文</h3><pre>{result.content}</pre></section>}
         </Space>
       </Card>
+      <Drawer open={eventsOpen} onClose={() => setEventsOpen(false)} title="实时事件流" width={520}>
+        {events.length === 0 && (
+          <span className="example-default">{running ? '等待服务端事件…' : '暂无事件，运行测试后可在这里查看'}</span>
+        )}
+        {events[0]?.number > eventLimit && <p className="example-default">显示最近 {eventLimit} 条事件</p>}
+        {events.map(({ number, time, event, payload }) => (
+          <details key={number} className="example-event">
+            <summary><code>{event}</code><time>{time}</time></summary>
+            <pre>{payload}</pre>
+          </details>
+        ))}
+      </Drawer>
       <Modal open={preview !== null} onCancel={() => setPreview(null)} title={preview?.name} footer={null} centered>
         <pre>{preview?.content}</pre>
       </Modal>

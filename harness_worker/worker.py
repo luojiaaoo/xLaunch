@@ -27,12 +27,13 @@ from harness_worker.protocol import (
     REQUEST_FILE,
     SKILLS_DIR,
     WORKSPACE_DIR,
+    OutputFile,
     WorkerEvent,
     WorkerRequest,
 )
 from harness_worker.tools.control import RunControl
 from harness_worker.tools.mcp import connect_mcp_tool
-from harness_worker.tools.outputs import archive_tool, structured_output_tool
+from harness_worker.tools.outputs import output_file_tool, structured_output_tool
 from harness_worker.tools.shell import shell_tool
 
 REASONING_FIELD = "provider_reasoning_field"
@@ -86,11 +87,7 @@ def prepare_reasoning(
 
 
 async def run(request: WorkerRequest, workspace: Path) -> None:
-    # 初始文件和后续文件工具共用同一个工作区。
     store = FileSystemAgentFileStore(workspace)
-    for file_name, content in request.files.items():
-        await store.write(file_name, content, overwrite=False)
-
     prompt = request.prompt
     if request.attachments:
         prompt += (
@@ -99,23 +96,23 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             + dumps(request.attachments, ensure_ascii=False)
         )
     pending_outputs: dict[str, str] = {}
-    if request.archive_paths is not None:
-        paths = dumps(request.archive_paths, ensure_ascii=False)
-        pending_outputs["output.archive"] = f"Archive the requested files: {paths}"
+    remaining_files = set(request.output_paths or ())
+    if request.output_paths is not None:
+        paths = dumps(request.output_paths, ensure_ascii=False)
+        pending_outputs["output.file"] = f"Submit the requested output files: {paths}"
         prompt += (
-            "\n\nBefore finishing, you must call archive_files successfully. Pass exactly "
-            "the following workspace-relative paths in a single call. The order may vary. "
-            "The tool rejects missing files and any added, omitted, or repeated path. "
-            "If it reports an error, check the files and retry.\n" + paths
+            "\n\nBefore finishing, call output_file once for each of the following "
+            "workspace-relative paths. Submit each file once after writing its final contents. "
+            "If the tool reports an error, check the file and retry.\n" + paths
         )
     else:
         prompt += (
-            "\n\nThe user has not requested file artifacts. Do not call archive_files."
+            "\n\nThe user has not requested output files. Do not call output_file."
         )
     if request.output_schema is not None:
         pending_outputs["output.structured"] = "Submit valid structured output."
         prompt += (
-            "\n\nAfter completing the task and any requested archives, you must call "
+            "\n\nAfter completing the task and submitting any requested files, call "
             "output_structured_data using its native JSON arguments. Submit a value "
             "matching the following JSON Schema.\n"
             + dumps(request.output_schema, ensure_ascii=False)
@@ -126,16 +123,26 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
 
     def emit_output(event: WorkerEvent) -> None:
         emit(event)
+        if event.type == "output.file":
+            remaining_files.remove(OutputFile.model_validate(event.data).path)
+            if remaining_files:
+                paths = dumps(sorted(remaining_files), ensure_ascii=False)
+                pending_outputs[event.type] = (
+                    f"Submit the remaining output files: {paths}"
+                )
+                return
         pending_outputs.pop(event.type, None)
 
-    archive = archive_tool(
-        SyncPath(workspace), emit_output, archive_paths=request.archive_paths
+    output_file = output_file_tool(
+        SyncPath(workspace),
+        emit_output,
+        output_paths=request.output_paths,
     )
     structured_output = structured_output_tool(request.output_schema, emit_output)
     shell = shell_tool(SyncPath(workspace))
     todos = TodoProvider()
     control = RunControl()
-    private_tools = {archive.name, structured_output.name, control.give_up.name}
+    private_tools = {output_file.name, structured_output.name, control.give_up.name}
     skills_provider = None
     skill_instructions = ""
     if await Path(SKILLS_DIR).is_dir():
@@ -223,7 +230,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 "Complete the user's task. Use the workspace tools to inspect and edit "
                 "files and run_shell to execute Bash commands. Workspace paths are relative. "
                 "Summarize what you did. "
-                "Refer to archives by filename. The client receives their download links separately."
+                "Refer to output files by their workspace paths. The client receives the download links separately."
                 "\n\nTrack the requirements of multi-step tasks with the todo tools. Verify the "
                 "original request, finish the open todos, and submit all required outputs. "
                 "Keep working on missing deliverables while a reasonable approach remains. "
@@ -246,7 +253,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             disable_mode=True,
             disable_file_memory=True,
             disable_web_search=True,
-            tools=[archive, structured_output, control.give_up, shell, *mcp_tools],
+            tools=[output_file, structured_output, control.give_up, shell, *mcp_tools],
             middleware=[stream_tool_invocation],
         )
         session = agent.create_session()

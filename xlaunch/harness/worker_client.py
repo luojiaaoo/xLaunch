@@ -18,13 +18,13 @@ from harness_worker.protocol import (
     REQUEST_FILE,
     SKILLS_DIR,
     WORKSPACE_DIR,
-    ArchiveOutput,
+    OutputFile,
     WorkerEvent,
     WorkerRequest,
 )
 from xlaunch.harness.run_request import HarnessRequest
 from xlaunch.settings import ModelConfig
-from xlaunch.storage.run_files import save_output
+from xlaunch.storage.run_files import MAX_OUTPUT_BYTES, save_output
 from xlaunch.storage.skills import SkillBundle
 
 RUN_TIMEOUT = timedelta(minutes=3)
@@ -36,8 +36,8 @@ class StructuredOutputRequired(RuntimeError):
     """Worker 结束前未提交符合要求的结构化数据。"""
 
 
-class ArchiveRequired(RuntimeError):
-    """Worker 结束前未保存请求指定的归档。"""
+class OutputFilesRequired(RuntimeError):
+    """Worker 结束前未保存请求指定的输出文件。"""
 
 
 async def execute_worker(
@@ -53,8 +53,7 @@ async def execute_worker(
 ) -> None:
     worker_request = WorkerRequest(
         prompt=request.prompt,
-        files=request.files,
-        archive_paths=request.archive_paths,
+        output_paths=request.output_paths,
         schema=request.output_schema,
         mcp=request.mcp,
         attachments=list(inputs) if inputs else None,
@@ -88,17 +87,15 @@ async def execute_worker(
     pending_size = 0
     worker_done = False
     has_structured_output = False
-    has_archive = False
-    expected_paths = (
-        sorted(request.archive_paths) if request.archive_paths is not None else None
-    )
+    remaining_files = set(request.output_paths or ())
+    output_bytes = 0
 
     async def read_output(name: str) -> AsyncGenerator[bytes, None]:
         return await sandbox.files.read_bytes_stream(f"{WORKSPACE_DIR}/{name}")
 
     async def stdout(output: OutputMessage) -> None:
         # Execd 可能把一条 JSON 拆成多块，也可能在一块里返回多条。
-        nonlocal pending_size, worker_done, has_structured_output, has_archive
+        nonlocal pending_size, worker_done, has_structured_output, output_bytes
         lines = output.text.split("\n")
         for index, line in enumerate(lines):
             if line:
@@ -115,21 +112,25 @@ async def execute_worker(
             pending_size = 0
             if event.type == "worker.done":
                 worker_done = True
-            elif event.type == "output.archive":
-                if expected_paths is None:
-                    raise ValueError("The user has not requested any file artifacts.")
-                files = ArchiveOutput.model_validate(event.data)
-                if sorted(files.paths) != expected_paths:
-                    raise ArchiveRequired
-                name = await save_output(
-                    system_id, run_id, files, read_file=read_output
+            elif event.type == "output.file":
+                path = OutputFile.model_validate(event.data).path
+                if path not in remaining_files:
+                    raise ValueError("Unexpected or repeated output file.")
+                reference, size = await save_output(
+                    system_id,
+                    run_id,
+                    path,
+                    max_bytes=MAX_OUTPUT_BYTES - output_bytes,
+                    read_file=read_output,
                 )
-                has_archive = True
+                output_bytes += size
+                remaining_files.remove(path)
                 await emit(
-                    "archive.ready",
+                    "output.ready",
                     {
-                        "filename": name,
-                        "url": f"/api/harness/archives/{run_id}/{quote(name, safe='')}",
+                        "path": path,
+                        "reference": reference,
+                        "url": f"/api/harness/output/{run_id}/{quote(reference)}",
                     },
                 )
             elif event.type == "output.structured":
@@ -169,5 +170,5 @@ async def execute_worker(
         raise RuntimeError(f"Worker did not complete (exit_code={execution.exit_code})")
     if request.output_schema is not None and not has_structured_output:
         raise StructuredOutputRequired
-    if expected_paths is not None and not has_archive:
-        raise ArchiveRequired
+    if remaining_files:
+        raise OutputFilesRequired

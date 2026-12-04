@@ -1,10 +1,7 @@
 """管理台登录、系统注册和运行记录查询。"""
 
 from datetime import UTC, datetime, timedelta
-from json import loads
-from pathlib import PurePosixPath
 from typing import Annotated
-from urllib.parse import quote
 from uuid import UUID
 
 import jwt
@@ -16,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import load_only
 from sqlmodel import select
 
-from harness_worker.protocol import ArchiveName
+from harness_worker.protocol import OutputFileReference
 from xlaunch.api.auth import (
     ADMIN_COOKIE,
     ADMIN_COOKIE_PATH,
@@ -27,9 +24,8 @@ from xlaunch.api.auth import (
 )
 from xlaunch.api.database import SessionDep
 from xlaunch.api.downloads import (
-    DOWNLOAD_HEADERS,
-    archive_download,
     input_download,
+    output_download,
     skill_download,
 )
 from xlaunch.db.models import RunRecord, RunStatus, System
@@ -101,8 +97,7 @@ class RunDetail(RunSummary):
     skill_id: UUID | None
     mcp_json: str | None
     input_files: list[str]
-    inline_files: list[str]
-    archives: list[str]
+    output_files: list[str]
     structured_output: str | None
     content: str | None
 
@@ -245,36 +240,23 @@ def list_runs(
 
 @protected.get("/runs/{record_id}")
 def run_detail(record: RecordDep) -> RunDetail:
-    return RunDetail.model_validate(
-        {**record.model_dump(), "inline_files": list(loads(record.input_json)["files"])}
-    )
+    return RunDetail.model_validate(record)
 
 
-@protected.get("/runs/{record_id}/input/{filename:path}", response_model=None)
-async def download_run_input(record: RecordDep, filename: str) -> Response:
-    if filename in record.input_files:
-        return await input_download(record.system_id, record.run_id, filename)
-    inline = loads(record.input_json)["files"]
-    if filename not in inline:
+@protected.get("/runs/{record_id}/input/{filename:path}", response_class=FileResponse)
+async def download_run_input(record: RecordDep, filename: str) -> FileResponse:
+    if filename not in record.input_files:
         raise HTTPException(status_code=404, detail="Input file not found")
-    name = quote(PurePosixPath(filename).name, safe="")
-    return Response(
-        inline[filename],
-        media_type="application/octet-stream",
-        headers={
-            **DOWNLOAD_HEADERS,
-            "Content-Disposition": f"attachment; filename*=UTF-8''{name}",
-        },
-    )
+    return await input_download(record.system_id, record.run_id, filename)
 
 
-@protected.get("/runs/{record_id}/archives/{filename}", response_class=FileResponse)
-async def download_run_archive(
-    record: RecordDep, filename: ArchiveName
+@protected.get("/runs/{record_id}/output/{reference:path}", response_class=FileResponse)
+async def download_run_output(
+    record: RecordDep, reference: OutputFileReference
 ) -> FileResponse:
-    if filename not in record.archives:
-        raise HTTPException(status_code=404, detail="Archive not found")
-    return await archive_download(record.system_id, record.run_id, filename)
+    if reference not in record.output_files:
+        raise HTTPException(status_code=404, detail="Output file not found")
+    return await output_download(record.system_id, record.run_id, reference)
 
 
 @protected.get("/runs/{record_id}/skill", response_class=FileResponse)

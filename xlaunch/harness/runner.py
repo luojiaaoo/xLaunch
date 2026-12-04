@@ -15,7 +15,7 @@ from pydantic import JsonValue
 from xlaunch.harness.package_install import install_dependencies
 from xlaunch.harness.run_request import HarnessRequest
 from xlaunch.harness.worker_client import (
-    ArchiveRequired,
+    OutputFilesRequired,
     StructuredOutputRequired,
     execute_worker,
 )
@@ -121,8 +121,8 @@ class HarnessRun:
             )
         except StructuredOutputRequired:
             error = "structured_output_required"
-        except ArchiveRequired:
-            error = "archive_required"
+        except OutputFilesRequired:
+            error = "output_files_required"
         except Exception as exc:  # noqa: BLE001 - 将运行失败作为事件发给客户端。
             error = stage
             logger.warning(

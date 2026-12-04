@@ -1,77 +1,46 @@
-"""结构化数据和工作区文件归档工具。"""
+"""结构化数据和工作区文件输出工具。"""
 
 from collections.abc import Callable
 from json import dumps
 from pathlib import Path
-from typing import Annotated
 
 from agent_framework import FunctionTool, tool
 from asyncer import asyncify
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
-from pydantic import Field, JsonValue
+from pydantic import JsonValue
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
-from harness_worker.protocol import (
-    ArchiveName,
-    FileName,
-    WorkerEvent,
-    validate_workspace_path,
-)
+from harness_worker.protocol import WorkerEvent, WorkspacePath
 
 
-def existing_workspace_files(workspace: Path, paths: list[str]) -> list[str]:
-    root = workspace.resolve()
-    unique_paths = list(dict.fromkeys(paths))
-    for name in unique_paths:
-        source = root / validate_workspace_path(name)
-        if source.resolve() != source or not source.is_file():
-            raise ValueError(f"Workspace file not found: {name}")
-    return unique_paths
+def is_workspace_file(source: Path) -> bool:
+    return source.resolve() == source and source.is_file()
 
 
-def archive_tool(
+def output_file_tool(
     workspace: Path,
     emit: Callable[[WorkerEvent], None],
     *,
-    archive_paths: list[str] | None = None,
+    output_paths: list[str] | None = None,
 ) -> FunctionTool:
-    filenames: set[str] = set()
-    expected_paths = sorted(archive_paths) if archive_paths is not None else None
+    root = workspace.resolve()
+    remaining = set(output_paths or ())
 
     @tool
-    async def archive_files(
-        paths: Annotated[list[FileName], Field(min_length=1, max_length=128)],
-        filename: ArchiveName,
-    ) -> list[str] | str:
-        """Submit existing workspace files for a downloadable ZIP. Returns their relative paths or an error to retry."""
-        if expected_paths is None:
-            return "Error: The user has not requested any file artifacts."
-        if sorted(paths) != expected_paths:
-            return (
-                "Error: paths must match the requested archive file list exactly. "
-                f"Retry with these paths: {dumps(archive_paths, ensure_ascii=False)}"
-            )
-        try:
-            existing = await asyncify(existing_workspace_files)(workspace, paths)
-        except ValueError as exc:
-            return (
-                f"Error: {exc} Check the workspace file list and retry archive_files."
-            )
-        if filename in filenames:
-            return (
-                f"Error: {filename} already exists. Retry with a unique ZIP filename."
-            )
-        filenames.add(filename)
-        emit(
-            WorkerEvent(
-                type="output.archive", data={"filename": filename, "paths": existing}
-            )
-        )
-        return existing
+    async def output_file(path: WorkspacePath) -> str:
+        """Submit one requested workspace file for download using its relative path."""
+        if not await asyncify(is_workspace_file)(root / path):
+            return f"Error: Workspace file not found: {path}."
+        if path not in remaining:
+            paths = dumps(sorted(remaining), ensure_ascii=False)
+            return f"Error: This file is not pending. Remaining output paths: {paths}"
+        remaining.remove(path)
+        emit(WorkerEvent(type="output.file", data={"path": path}))
+        return f"Submitted {path}."
 
-    return archive_files
+    return output_file
 
 
 def structured_output_tool(
