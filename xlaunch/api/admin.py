@@ -93,6 +93,8 @@ class RunSummary(BaseModel):
 
 
 class RunDetail(RunSummary):
+    error_reason: str | None
+    error_traceback: str | None
     input_json: str
     skill_id: UUID | None
     mcp_json: str | None

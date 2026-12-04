@@ -217,6 +217,7 @@ function RunDetails({ recordId, systems, onClose, onError }) {
             { label: '用户 ID', children: detail.user_id ?? '—' },
             { label: '调用时间', children: dateFormat.format(new Date(detail.created_at)) },
             { label: '运行状态', children: <><StatusTag status={detail.status} />{detail.error}</> },
+            ...(detail.error_reason ? [{ label: '错误原因', children: detail.error_reason }] : []),
             { label: '技能包', children: detail.skill_id ? (
               <Button size="small" icon={<DownloadOutlined />} href={downloadUrl(detail.id, 'skill')} download>
                 {detail.skill_id}
@@ -226,6 +227,9 @@ function RunDetails({ recordId, systems, onClose, onError }) {
             { label: '输出文件', children: <FileLinks id={detail.id} type="output" files={detail.output_files} /> },
           ]} />
           <Tabs items={[
+            ...(detail.error_traceback ? [{
+              key: 'traceback', label: '异常栈', children: <pre>{detail.error_traceback}</pre>,
+            }] : []),
             { key: 'input', label: '输入', children: <JsonBlock value={detail.input_json} /> },
             { key: 'mcp', label: 'MCP', children: <JsonBlock value={detail.mcp_json} /> },
             { key: 'output', label: '结构化输出', children: <JsonBlock value={detail.structured_output} /> },

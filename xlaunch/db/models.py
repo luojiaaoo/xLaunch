@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import Index, String
+from sqlalchemy import Index, String, Text
 from sqlmodel import JSON, Field, SQLModel
 
 RunStatus = Literal["running", "completed", "failed", "cancelled"]
@@ -26,6 +26,8 @@ class RunRecord(SQLModel, table=True):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC), index=True)
     status: RunStatus = Field(default="running", index=True, sa_type=String)
     error: str | None = None
+    error_reason: str | None = Field(default=None, sa_type=Text)
+    error_traceback: str | None = Field(default=None, sa_type=Text)
     input_json: str
     skill_id: str | None = None
     mcp_json: str | None = None

@@ -70,6 +70,12 @@ def _record_event(
             case "run.error":
                 record.status = "failed"
                 record.error = str(data["code"])
+                reason = data.get("reason")
+                traceback = data.get("traceback")
+                record.error_reason = reason if isinstance(reason, str) else None
+                record.error_traceback = (
+                    traceback if isinstance(traceback, str) else None
+                )
         session.commit()
 
 
