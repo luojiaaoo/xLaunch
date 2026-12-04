@@ -10,7 +10,7 @@
 2. 在业务后端用该密钥签发 `HS256` JWT。`iss` 填注册的 `system_id`，`exp` 填 UTC Unix 秒时间戳。以下示例使用 15 分钟有效期。
 3. 上传、运行和下载都发送 `Authorization: Bearer <JWT>`。业务接入时，签名密钥保留在业务后端，浏览器需要直连时只接收短期令牌。
 
-手动联调时，可以从管理台登录页点击「进入测试页」，填写已注册的系统 ID 和 JWT 密钥。页面在浏览器内签发短期令牌。「运行测试」旁边的「cURL」可根据当前表单生成 PowerShell 命令。
+手动联调时，可以从管理台登录页点击「进入测试页」，填写已注册的系统 ID 和 JWT 密钥。页面在浏览器内签发短期令牌。点击表单底部右侧的「查看命令」可根据当前表单生成 Bash cURL 命令。
 
 ```python
 import os
@@ -63,7 +63,10 @@ $auth = "Authorization: Bearer $env:HARNESS_JWT"
   "user_id": "u-42",
   "output_files": ["reports/summary.md"],
   "schema": {
-    "summary": { "type": "string" }
+    "summary": {
+      "type": "string",
+      "description": "概括项目验收结果的一句话，与报告文件中的摘要一致。"
+    }
   }
 }
 ```

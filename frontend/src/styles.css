@@ -64,6 +64,7 @@
 }
 .example-dependency-fields .ant-form-item { margin-bottom: 0; }
 .example-json { font-family: ui-monospace, monospace; }
+.example-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .example-default { color: #52617a; }
 .example-file-preview { height: auto; padding: 0; border: 0; vertical-align: baseline; }
 .example-result { width: 100%; overflow-wrap: anywhere; }

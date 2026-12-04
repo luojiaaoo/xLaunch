@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, Modal, Select, Space, Tag, Typography, Upload } from 'antd'
-import { CodeOutlined, DownloadOutlined, PlayCircleOutlined, UploadOutlined } from '@ant-design/icons'
+import { DownloadOutlined, PlayCircleOutlined, UploadOutlined } from '@ant-design/icons'
 import { request } from './api'
 import { buildCurlScript, harnessUrl, inputUploadPath, signTestToken, skillUploadPath, testTokenPath } from './testRequests'
 
@@ -39,15 +39,16 @@ const defaults = {
     + '在指定的输出文件中分别写入前五名明细和榜单摘要，通过 output_file 逐个提交。最后用有序列表简述实际处理步骤。',
   mcp: JSON.stringify({ xsct: { type: 'streamable-http', url: 'https://xsct.ai/mcp' } }, null, 2),
   schema: JSON.stringify({
-    source: { type: 'string' },
+    source: { type: 'string', description: '本次查询使用的 XSCT 榜单链接或名称。' },
     models: {
       type: 'array',
+      description: '按榜单名次排列的前五个可核实模型。',
       items: {
         type: 'object',
         properties: {
-          rank: { type: 'integer' },
-          name: { type: 'string' },
-          score: { type: ['number', 'null'] },
+          rank: { type: 'integer', description: '模型在原榜单上的名次，从 1 开始。' },
+          name: { type: 'string', description: '模型在榜单上显示的完整名称。' },
+          score: { type: ['number', 'null'], description: '榜单公布的模型分数，缺失时填 null。' },
         },
       },
     },
@@ -406,12 +407,14 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
         <Form.Item name="schema" label="输出字段定义（JSON Schema properties）">
           <Input.TextArea className="example-json" rows={8} spellCheck={false} />
         </Form.Item>
-        <Space>
-          <Button type="primary" htmlType="submit" icon={<PlayCircleOutlined />}
-            loading={running} disabled={running || (!guest && !systemOptions.length)}>运行测试</Button>
-          <Button size="small" icon={<CodeOutlined />} disabled={false} onClick={previewCurl}>cURL</Button>
-          {running && <Button disabled={false} onClick={() => active.current?.abort()}>取消运行</Button>}
-        </Space>
+        <div className="example-actions">
+          <Space>
+            <Button type="primary" htmlType="submit" icon={<PlayCircleOutlined />}
+              loading={running} disabled={running || (!guest && !systemOptions.length)}>运行测试</Button>
+            {running && <Button disabled={false} onClick={() => active.current?.abort()}>取消运行</Button>}
+          </Space>
+          <Button type="link" size="small" disabled={false} onClick={previewCurl}>查看命令</Button>
+        </div>
       </Form>
       <Card size="small" title="测试结果" extra={
         <Space size={8}>
@@ -444,13 +447,14 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
           {result.content != null && <section><h3>最后正文</h3><pre>{result.content}</pre></section>}
         </Space>
       </Card>
-      <Drawer open={curl !== null} onClose={() => setCurl(null)} title="cURL 命令 · PowerShell 7" width={760}
+      <Drawer open={curl !== null} onClose={() => setCurl(null)} title="cURL 命令 · Bash" width={760}
         extra={curl?.script && <Typography.Text copyable={{ text: curl.script }}>复制命令</Typography.Text>}>
         {curl?.error && <Alert type="error" showIcon message={curl.error} />}
         {curl?.script && <>
           <p>将已签发的系统令牌设为 <code>HARNESS_JWT</code> 环境变量后执行。
             {curl.adminSystemId && <>也可将管理员会话 Cookie 的值设为 <code>XLAUNCH_ADMIN_COOKIE</code> 来获取测试令牌。</>}
           </p>
+          {(curl.hasFiles || curl.adminSystemId) && <p>上传文件或通过管理员会话获取令牌时需要 <code>jq</code>。</p>}
           {curl.hasFiles && <p>将上传文件放在当前目录，文件名与命令保持一致。</p>}
           {curl.exampleFiles.length > 0 && (
             <Space wrap>{curl.exampleFiles.map((file) => (

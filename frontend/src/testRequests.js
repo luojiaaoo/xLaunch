@@ -24,65 +24,72 @@ export function signTestToken(systemId, secret) {
   return `${message}.${base64Url(signature)}`
 }
 
-function powershellString(value) {
-  return `'${value.replace(/['‘’]/g, (quote) => quote + quote)}'`
+function bashString(value) {
+  return `'${value.replaceAll("'", "'\\''")}'`
 }
 
 function multipartFile(field, file) {
   const name = file.name.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
-  return `-F ${powershellString(`${field}=@"${name}";type=${file.type || 'application/octet-stream'}`)}`
+  return `-F ${bashString(`${field}=@"./${name}";type=${file.type || 'application/octet-stream'}`)}`
 }
 
 export function buildCurlScript({ inputFiles, skillFile, payload }, { origin, adminSystemId }) {
   const parts = [
-    `$base = ${powershellString(origin)}`,
-    '$token = $env:HARNESS_JWT',
+    '(',
+    '  set -e -o pipefail',
+    `  base=${bashString(origin)}`,
   ]
   if (adminSystemId) {
     parts.push(
-      'if (-not $token) {',
-      "  if (-not $env:XLAUNCH_ADMIN_COOKIE) { throw 'Set HARNESS_JWT or XLAUNCH_ADMIN_COOKIE first.' }",
-      `  $session = curl.exe -fsS -X POST "$base/api/admin${testTokenPath(adminSystemId)}" -b "xlaunch_admin=$env:XLAUNCH_ADMIN_COOKIE" | ConvertFrom-Json`,
-      "  if ($LASTEXITCODE -ne 0 -or -not $session.token) { throw 'Test token request failed.' }",
-      '  $token = $session.token',
-      '}',
+      '  token=${HARNESS_JWT:-}',
+      '  if [[ -z "$token" ]]; then',
+      '    : "${XLAUNCH_ADMIN_COOKIE:?Set HARNESS_JWT or XLAUNCH_ADMIN_COOKIE first.}"',
+      `    token=$(curl -fsS -X POST "$base/api/admin${testTokenPath(adminSystemId)}" -b "xlaunch_admin=$XLAUNCH_ADMIN_COOKIE" |`,
+      "      jq -ej '.token | strings | select(length > 0)')",
+      '  fi',
     )
   } else {
-    parts.push("if (-not $token) { throw 'Set HARNESS_JWT first.' }")
+    parts.push('  token=${HARNESS_JWT:?Set HARNESS_JWT first.}')
   }
-  parts.push('$auth = "Authorization: Bearer $token"')
+  parts.push('  auth="Authorization: Bearer $token"')
 
-  const ids = []
+  const uploadFields = []
   if (inputFiles.length) {
     parts.push(
-      '', '# 上传输入文件',
-      `$upload = curl.exe -fsS "$base${harnessUrl}${inputUploadPath}" -H $auth ${inputFiles.map((file) => multipartFile('files', file)).join(' ')} | ConvertFrom-Json`,
-      "if ($LASTEXITCODE -ne 0 -or -not $upload.run_id) { throw 'Input upload failed.' }",
+      '', '  # 上传输入文件',
+      `  run_id=$(curl -fsS "$base${harnessUrl}${inputUploadPath}" -H "$auth" \\`,
+      `    ${inputFiles.map((file) => multipartFile('files', file)).join(' \\\n    ')} |`,
+      "    jq -ej '.run_id | strings | select(length > 0)')",
     )
-    ids.push(`$body = $body.Insert(1, ('"run_id":"' + $upload.run_id + '",'))`)
+    uploadFields.push('run_id')
   }
   if (skillFile) {
     parts.push(
-      '', '# 上传技能文件',
-      `$skill = curl.exe -fsS "$base${harnessUrl}${skillUploadPath}" -H $auth ${multipartFile('file', skillFile)} | ConvertFrom-Json`,
-      "if ($LASTEXITCODE -ne 0 -or -not $skill.skill_id) { throw 'Skill upload failed.' }",
+      '', '  # 上传技能文件',
+      `  skill_id=$(curl -fsS "$base${harnessUrl}${skillUploadPath}" -H "$auth" \\`,
+      `    ${multipartFile('file', skillFile)} |`,
+      "    jq -ej '.skill_id | strings | select(length > 0)')",
     )
-    ids.push(`$body = $body.Insert(1, ('"skill_id":"' + $skill.skill_id + '",'))`)
+    uploadFields.push('skill_id')
   }
 
+  parts.push('', '  # 运行并接收 SSE', "  body=$(cat <<'JSON'", JSON.stringify(payload, null, 2), 'JSON', '  )')
+  if (uploadFields.length) {
+    const args = uploadFields.map((field) => `--arg ${field} "$${field}"`).join(' ')
+    const fields = uploadFields.map((field) => `${field}: $${field}`).join(', ')
+    parts.push(`  body=$(jq -c ${args} '. + {${fields}}' <<< "$body")`)
+  }
   parts.push(
-    '', '# 运行并接收 SSE',
-    "$body = @'", JSON.stringify(payload, null, 2), "'@",
-    ...ids,
-    `$body | curl.exe -fsS -N "$base${harnessUrl}" -H $auth -H 'Content-Type: application/json' -H 'Accept: text/event-stream' --data-binary '@-'`,
+    `  curl -fsS -N "$base${harnessUrl}" -H "$auth" \\`,
+    `    -H 'Content-Type: application/json' -H 'Accept: text/event-stream' --data-binary '@-' <<< "$body"`,
   )
   if (payload.output_files?.length) {
     parts.push(
-      '', '# 下载输出文件（每个 output.file 事件可执行一次）',
-      '# $url = Read-Host "粘贴 output.file 事件中的 url"',
-      '# $filename = [uri]::UnescapeDataString(($url -split "/")[-1])',
-      '# curl.exe -fsS "$base$url" -H $auth -o $filename',
+      '', '  # 取消以下三行的注释，运行结束后可下载输出文件。',
+      '  # read -r -p "粘贴 output.file 事件中的 url: " url',
+      '  # read -r -p "输入保存文件名: " filename',
+      '  # curl -fsS "$base$url" -H "$auth" -o "$filename"',
     )
   }
-  return parts.join('\n')
+  return [...parts, ')'].join('\n')
 }

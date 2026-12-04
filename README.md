@@ -161,7 +161,10 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
   "prompt": "将「项目已完成验收」写成一句摘要，保存到 summary.md 并提交该文件。",
   "output_files": ["summary.md"],
   "schema": {
-    "summary": {"type": "string"}
+    "summary": {
+      "type": "string",
+      "description": "概括项目验收结果的一句话，与报告文件中的摘要一致。"
+    }
   }
 }
 ```
