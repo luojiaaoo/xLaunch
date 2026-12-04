@@ -28,6 +28,18 @@ from xlaunch.storage.skills import SkillBundle
 type RunEvent = tuple[str, dict[str, JsonValue]]
 
 
+def _redact(text: str, request: HarnessRequest, settings: Settings) -> str:
+    secrets = {
+        settings.model.api_key.get_secret_value().strip(),
+        settings.sandbox.api_key.get_secret_value(),
+    }
+    for server in (request.mcp or {}).values():
+        secrets.update(server.headers.values())
+    for secret in sorted(secrets - {""}, key=len, reverse=True):
+        text = text.replace(secret, "[redacted]")
+    return text
+
+
 class HarnessRun:
     def __init__(
         self,
@@ -56,7 +68,7 @@ class HarnessRun:
     ) -> AsyncIterator["HarnessRun"]:
         """开始一次运行，退出时等待任务完成沙箱清理。"""
         run = cls(run_id, record)
-        with run._send_events, run._receive_events:
+        with run._receive_events:
             async with create_task_group() as tasks:
                 tasks.soonify(run._run)(
                     request, settings, system_id, skills, inputs or {}
@@ -85,10 +97,44 @@ class HarnessRun:
         skills: SkillBundle | None,
         inputs: dict[str, Path],
     ) -> None:
-        await self._emit("run.started")
+        with self._send_events:
+            try:
+                await self._emit("run.started")
+                await self._run_in_sandbox(request, settings, system_id, skills, inputs)
+            except Exception as exc:  # noqa: BLE001 - 收尾并关闭流，异常详情只进入 API 日志。
+                self._log_api_error("Harness run failed", exc, request, settings)
+                try:
+                    await self._record("run.failed", {"run_id": self.id})
+                except Exception as record_error:  # noqa: BLE001 - 数据库不可用时仍需关闭流。
+                    self._log_api_error(
+                        "Failed to update run status", record_error, request, settings
+                    )
+
+    def _log_api_error(
+        self,
+        message: str,
+        exc: Exception,
+        request: HarnessRequest,
+        settings: Settings,
+    ) -> None:
+        logger.error(
+            "{} (run_id={}, request_id={})\n{}",
+            message,
+            self.id,
+            getattr(exc, "request_id", None),
+            _redact("".join(format_exception(exc)).rstrip(), request, settings),
+        )
+
+    async def _run_in_sandbox(
+        self,
+        request: HarnessRequest,
+        settings: Settings,
+        system_id: str,
+        skills: SkillBundle | None,
+        inputs: dict[str, Path],
+    ) -> None:
         sandbox = None
-        failure: tuple[str, Exception] | None = None
-        stage = "sandbox_start_failed"
+        failure: tuple[str, str, str] | None = None
         try:
             # 创建期间遇到断连时，等待 SDK 返回沙箱实例或完成失败清理。
             with CancelScope(shield=True):
@@ -108,9 +154,7 @@ class HarnessRun:
                 )
             await self._emit("sandbox.ready")
             if request.init is not None:
-                stage = "dependencies_failed"
                 await install_dependencies(sandbox, request.init, emit=self._emit)
-            stage = "worker_failed"
             await execute_worker(
                 sandbox,
                 request,
@@ -121,19 +165,12 @@ class HarnessRun:
                 skills=skills,
                 inputs=inputs,
             )
+        except WorkerExecutionError as exc:
+            failure = ("worker_failed", str(exc), exc.stderr)
         except StructuredOutputRequired as exc:
-            failure = ("structured_output_required", exc)
+            failure = ("structured_output_required", str(exc), "")
         except OutputFilesRequired as exc:
-            failure = ("output_files_required", exc)
-        except Exception as exc:  # noqa: BLE001 - 将运行失败作为事件发给客户端。
-            failure = (stage, exc)
-            logger.warning(
-                "Harness run failed (run_id={}, stage={}, exception={}, request_id={})",
-                self.id,
-                stage,
-                type(exc).__name__,
-                getattr(exc, "request_id", None),
-            )
+            failure = ("output_files_required", str(exc), "")
         finally:
             if sandbox is not None:
                 try:
@@ -141,33 +178,22 @@ class HarnessRun:
                     with fail_after(15, shield=True):
                         await sandbox.destroy()
                 except Exception as exc:  # noqa: BLE001 - 优先保留原始运行错误。
-                    if failure is None:
-                        failure = ("sandbox_cleanup_failed", exc)
-                    logger.warning(
-                        "Sandbox cleanup failed (run_id={}, sandbox_id={}, exception={})",
-                        self.id,
-                        sandbox.id,
-                        type(exc).__name__,
+                    self._log_api_error(
+                        f"Sandbox cleanup failed (sandbox_id={sandbox.id})",
+                        exc,
+                        request,
+                        settings,
                     )
 
-        # 请求远端清理后再发送终态，清理失败也会通过事件报告。
         if failure is not None:
-            code, exc = failure
-            reason = str(exc).strip() or type(exc).__name__
-            stack = exc.stderr if isinstance(exc, WorkerExecutionError) else ""
-            if not stack:
-                stack = "".join(format_exception(exc)).rstrip()
-            secrets = {
-                settings.model.api_key.get_secret_value().strip(),
-                settings.sandbox.api_key.get_secret_value(),
-            }
-            for server in (request.mcp or {}).values():
-                secrets.update(server.headers.values())
-            for secret in sorted(secrets - {""}, key=len, reverse=True):
-                reason = reason.replace(secret, "[redacted]")
-                stack = stack.replace(secret, "[redacted]")
+            code, reason, stderr = failure
             await self._emit(
-                "run.error", {"code": code, "reason": reason, "traceback": stack}
+                "run.error",
+                {
+                    "code": code,
+                    "reason": _redact(reason, request, settings),
+                    "traceback": _redact(stderr, request, settings),
+                },
             )
         else:
             await self._emit("run.completed")

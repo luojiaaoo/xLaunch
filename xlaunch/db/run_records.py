@@ -46,6 +46,7 @@ async def record_event(
         "output.structured",
         "output.ready",
         "run.completed",
+        "run.failed",
         "run.error",
     }:
         return
@@ -67,6 +68,8 @@ def _record_event(
                 record.output_files = [*record.output_files, str(data["reference"])]
             case "run.completed":
                 record.status = "completed"
+            case "run.failed":
+                record.status = "failed"
             case "run.error":
                 record.status = "failed"
                 record.error = str(data["code"])

@@ -180,6 +180,8 @@ async def execute_worker(
         reason = f"Worker command failed (exit_code={execution.exit_code})"
         if execution.error is not None:
             reason = f"{reason}: {execution.error.name}: {execution.error.value}"
+        if execution.exit_code in {None, 0}:
+            raise RuntimeError(reason)
         raise WorkerExecutionError(reason, stderr_tail.strip())
     if fragments:
         raise WorkerExecutionError(

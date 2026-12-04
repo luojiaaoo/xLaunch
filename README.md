@@ -134,7 +134,7 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 }
 ```
 
-沙箱内的 Worker 代码和自身的 Python 环境位于 `/opt/xlaunch`，进程和 Agent 文件工具都在 `/runtime/workspace` 工作。APT 使用沙箱的 Debian 软件源。业务 Python wheel 安装到 `/runtime/.venv`，npm 包安装到 `/runtime/node_modules`，npm 安装期间跳过生命周期脚本。安装命令在 Worker 获得模型凭据前执行。安装失败时会发送 `run.error`，其 `code` 为 `dependencies_failed`。
+沙箱内的 Worker 代码和自身的 Python 环境位于 `/opt/xlaunch`，进程和 Agent 文件工具都在 `/runtime/workspace` 工作。APT 使用沙箱的 Debian 软件源。业务 Python wheel 安装到 `/runtime/.venv`，npm 包安装到 `/runtime/node_modules`，npm 安装期间跳过生命周期脚本。安装命令在 Worker 获得模型凭据前执行。安装失败时 API 记录服务端日志，调用状态更新为 `failed`，事件流随即结束。
 
 `schema` 可选，接受 JSON Schema Draft 2020-12。传入时，Agent 必须调用 `output_structured_data`。根类型是 `object` 的 schema 直接定义工具的参数对象。非对象值，以及通过 `patternProperties` 声明字段并禁止额外字段的对象，由工具的 `data` 参数承载。工具按传入的完整 schema 校验结果。通过校验后，API 在 `output.structured` 的 `data` 字段发送序列化后的 JSON 字符串。如果运行结束前没有通过校验的数据，终态是 `run.error`，错误码为 `structured_output_required`。
 
@@ -168,12 +168,12 @@ API 通过 OpenSandbox 读取并保存每份文件的原始内容。每份文件
 | `output.structured` | `run_id`、`data`（可解析的 JSON 字符串） |
 | `output.ready` | `run_id`、`path`（原始工作区相对路径）、`reference`（下载标识）、`url`（相对下载地址） |
 | `run.completed` | `run_id` |
-| `run.error` | `run_id`、`code`、`reason`（错误描述）、`traceback`（多行诊断文本，优先显示 Worker 输出的异常栈） |
+| `run.error` | `run_id`、`code`、`reason`（Worker 执行失败或交付结果缺失）、`traceback`（Worker 的标准错误输出，可以为空） |
 
 `tool.started` 和 `tool.completed` 的 `call_id` 沿用模型服务返回的工具调用 ID。`output_structured_data` 和 `output_file` 的调用参数、返回值和校验错误只交给 Agent。客户端分别通过 `output.structured` 和 `output.ready` 接收成功提交的结果。
 
 每轮结束后，请求所需的文件和结构化输出均已通过校验时，Worker 结束运行。未请求这两类交付物时，Worker 在本轮自然结束后退出。还有交付物缺失时，Worker 把缺项和未完成的待办交给 Agent，在同一会话中继续执行，直到交付完成、Agent 调用 `give_up` 或 Worker 达到现有的三分钟运行时限。待办操作、放弃调用和续跑提示仅在 Worker 内部流转。
 
-思考或正文块结束就发送，工具调用开始和结束时也各自立即发送事件。模型返回可读思考时才会发送 `reasoning`。客户端可按 `call_id` 关联同一次工具调用，在收到 `run.completed` 或 `run.error` 后结束处理。浏览器可用 `fetch` 发送 POST 并读取响应流。
+思考或正文块结束就发送，工具调用开始和结束时也各自立即发送事件。模型返回可读思考时才会发送 `reasoning`。客户端可按 `call_id` 关联同一次工具调用，在收到 `run.completed` 或 `run.error` 后结束处理。事件流在终态事件之前关闭时，客户端应将本次运行视为中断。API 内部异常详情在服务端日志中按 `run_id` 查询。浏览器可用 `fetch` 发送 POST 并读取响应流。
 
 xLaunch API 的 `8000` 和 Nexus 管理界面的 `8081` 发布到宿主机。OpenSandbox 的 `8090` 仅在 `xlaunch` Docker 网络内使用。运行 `docker compose down` 可停止这些服务。
