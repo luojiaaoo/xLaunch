@@ -1,0 +1,14 @@
+[admin]
+password = "replace-with-your-nexus-admin-password"
+
+# 各表的键是代理仓库名，值是上游地址。声明顺序就是组内顺序。
+[pypi]
+pypi-tuna = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/"
+pypi-nju = "https://mirror.nju.edu.cn/pypi/web/"
+pypi-ustc = "https://mirrors.ustc.edu.cn/pypi/"
+pypi-proxy = "https://pypi.org/"
+
+[npm]
+npm-npmmirror = "https://registry.npmmirror.com/"
+npm-tencent = "https://mirrors.cloud.tencent.com/npm/"
+npm-proxy = "https://registry.npmjs.org/"

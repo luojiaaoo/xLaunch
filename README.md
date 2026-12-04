@@ -22,6 +22,7 @@ xLaunch API 只允许在 Docker 容器中启动。
 ```powershell
 Copy-Item xlaunch/xlaunch.toml.example xlaunch/xlaunch.toml
 Copy-Item docker/opensandbox/opensandbox.toml.example docker/opensandbox/opensandbox.toml
+Copy-Item docker/nexus/init.toml.example docker/nexus/init.toml
 ```
 
 编辑 `xlaunch/xlaunch.toml`，填写 `[model].id` 和 `[model].api_key`。使用兼容 OpenAI Chat Completions 的模型服务时，将 `[model].base_url` 改为该服务的 API 地址。模型需支持工具调用，且 API 地址需能从沙箱容器访问。
@@ -29,6 +30,8 @@ Copy-Item docker/opensandbox/opensandbox.toml.example docker/opensandbox/opensan
 填写 `[admin].username`、`[admin].password` 和 `[admin].jwt_secret`。所有 API worker 使用同一份管理员签名密钥，可以用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成。容器启动后访问 `http://127.0.0.1:8000/`，登录后在「系统管理」中添加系统，填写系统名称、系统 ID 和至少 32 个字符的独立随机 JWT 密钥。系统列表默认以星号遮住密钥，可点击查看或复制。
 
 为 OpenSandbox 生成一个独立的随机 API Key，并同时填入 `xlaunch/xlaunch.toml` 的 `[sandbox].api_key` 与 `docker/opensandbox/opensandbox.toml` 的 `[server].api_key`。已有 Harness 配置需将 `api_key_env` 换成 `[model]` 下的 `api_key`，并将 `[sandbox].domain` 改为 `opensandbox:8090`。
+
+在 `docker/nexus/init.toml` 中填写 `[admin].password`，并按需编辑 `[pypi]` 和 `[npm]` 中的代理仓库。Compose 将此文件只读挂载给 `nexus-init`。
 
 在仓库根目录运行以下 PowerShell 命令。需要支持 Linux 容器的 Docker 和 Docker Compose。
 
@@ -66,10 +69,10 @@ SQLite 3.51.3 起启用 WAL。较早的版本使用回滚日志，以避开旧�
 
 ## 依赖缓存
 
-Nexus 社区版的配置和缓存保存在 `data/nexus-data/`。初始化会创建两个供沙箱匿名读取的仓库组。首次下载前，在本机管理界面 `http://127.0.0.1:8081` 使用 `admin` 登录并完成社区版许可向导。初始化生成的管理员密码保存在 `data/nexus-data/xlaunch-admin.password`。
+Nexus 社区版的配置和缓存保存在 `data/nexus-data/`。`nexus-init` 首次运行时设置 `admin` 密码，并创建两个供沙箱匿名读取的仓库组。首次下载前，使用 `admin` 和 `init.toml` 中的密码登录本机管理界面 `http://127.0.0.1:8081`，完成社区版许可向导。修改仓库配置后，重新运行 `docker compose run --rm nexus-init` 即可应用。后续改密请在 Nexus 管理界面操作，再同步 `init.toml`。
 
-- `pypi-group` 依次包含清华、南京大学、中国科大和 PyPI 官方源。
-- `npm-group` 依次包含 npmmirror、腾讯云和 npm 官方源。
+- `pypi-group` 按 `[pypi]` 的声明顺序访问代理仓库。示例包含清华、南京大学、中国科大和 PyPI 官方源。
+- `npm-group` 按 `[npm]` 的声明顺序访问代理仓库。示例包含 npmmirror、腾讯云和 npm 官方源。
 
 Compose 服务和 Worker 共用名为 `xlaunch` 的 Docker 网络。OpenSandbox 从 `docker/opensandbox/opensandbox.toml` 读取网络配置，并为新沙箱设置 pip、uv 和 npm 的默认仓库。Worker 通过 `nexus:8081` 访问仓库组。
 

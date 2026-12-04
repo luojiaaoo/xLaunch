@@ -2,28 +2,43 @@
 
 import base64
 import json
-import os
-from secrets import token_urlsafe
+import tomllib
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 API_URL = "http://nexus:8081/service/rest/v1"
-INITIAL_PASSWORD_FILE = "/nexus-data/admin.password"
-ADMIN_PASSWORD_FILE = "/nexus-data/xlaunch-admin.password"
-PROXIES = {
-    "pypi": {
-        "pypi-tuna": "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/",
-        "pypi-nju": "https://mirror.nju.edu.cn/pypi/web/",
-        "pypi-ustc": "https://mirrors.ustc.edu.cn/pypi/",
-        "pypi-proxy": "https://pypi.org/",
-    },
-    "npm": {
-        "npm-npmmirror": "https://registry.npmmirror.com/",
-        "npm-tencent": "https://mirrors.cloud.tencent.com/npm/",
-        "npm-proxy": "https://registry.npmjs.org/",
-    },
-}
+CONFIG_FILE = Path("/setup/init.toml")
+INITIAL_PASSWORD_FILE = Path("/nexus-data/admin.password")
 OPENER = build_opener(ProxyHandler({}))
+
+
+def load_config():
+    config = tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
+    admin = config.get("admin")
+    password = admin.get("password") if isinstance(admin, dict) else None
+    if (
+        not isinstance(password, str)
+        or not password.strip()
+        or password == "replace-with-your-nexus-admin-password"
+    ):
+        raise ValueError("Set admin.password in docker/nexus/init.toml.")
+
+    proxies_by_format = {}
+    names = {"pypi-group", "npm-group"}
+    for format_name in ("pypi", "npm"):
+        proxies = config.get(format_name)
+        if not isinstance(proxies, dict) or not proxies:
+            raise ValueError(f"Set at least one proxy in [{format_name}].")
+        for name, upstream in proxies.items():
+            if not name.strip() or name in names:
+                raise ValueError(f"Invalid or duplicate proxy name in [{format_name}].")
+            if not isinstance(upstream, str) or not upstream.startswith(("https://", "http://")):
+                raise ValueError(f"Use an HTTP or HTTPS URL for {name} in [{format_name}].")
+            names.add(name)
+        proxies_by_format[format_name] = proxies
+
+    return password, proxies_by_format
 
 
 def request(path, *, method="GET", password=None, body=None):
@@ -48,7 +63,7 @@ def request(path, *, method="GET", password=None, body=None):
         return json.loads(data) if data else None
 
 
-def repositories_ready():
+def repositories_ready(proxies_by_format):
     try:
         repositories = request("repositories")
     except HTTPError as exc:
@@ -61,34 +76,34 @@ def repositories_ready():
     return all(
         (f"{format_name}-group", format_name, "group") in available
         and all((name, format_name, "proxy") in available for name in proxies)
-        for format_name, proxies in PROXIES.items()
+        for format_name, proxies in proxies_by_format.items()
     )
 
 
-def admin_password():
+def can_authenticate(password):
     try:
-        with open(ADMIN_PASSWORD_FILE, encoding="utf-8") as password_file:
-            password = password_file.read().strip()
+        request("security/anonymous", password=password)
+    except HTTPError as exc:
+        if exc.code in {401, 403}:
+            return False
+        raise
+    return True
+
+
+def ensure_admin_password(password):
+    if can_authenticate(password):
+        return
+
+    try:
+        initial_password = INITIAL_PASSWORD_FILE.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
-        password = None
+        initial_password = None
 
-    if password:
-        try:
-            request("security/anonymous", password=password)
-        except HTTPError as exc:
-            if exc.code not in {401, 403}:
-                raise
-        else:
-            return password
-
-    with open(INITIAL_PASSWORD_FILE, encoding="utf-8") as password_file:
-        initial_password = password_file.read().strip()
-    if not password:
-        password = token_urlsafe(24)
-        # 先保存新密码，初始化在修改密码后意外停止时也可以继续。
-        os.umask(0o077)
-        with open(ADMIN_PASSWORD_FILE, "x", encoding="utf-8") as password_file:
-            password_file.write(password + "\n")
+    if not initial_password or not can_authenticate(initial_password):
+        raise RuntimeError(
+            "Could not authenticate to Nexus. For an already configured instance, "
+            "set admin.password in docker/nexus/init.toml to its current password."
+        )
 
     request(
         "security/users/admin/change-password",
@@ -96,7 +111,6 @@ def admin_password():
         password=initial_password,
         body=password,
     )
-    return password
 
 
 def ensure_repository(
@@ -140,13 +154,13 @@ def ensure_repository(
 
 
 def main():
-    password = admin_password()
+    password, proxies_by_format = load_config()
+    ensure_admin_password(password)
     repositories = {
         entry["name"]: entry for entry in request("repositories", password=password)
     }
 
-    # 仓库组按这里的顺序排列成员，最后包含对应的官方源。
-    for format_name, proxies in PROXIES.items():
+    for format_name, proxies in proxies_by_format.items():
         for name, upstream in proxies.items():
             config = {"proxy": {"remoteUrl": upstream}}
             if format_name == "pypi":
@@ -179,7 +193,7 @@ def main():
         anonymous["enabled"] = True
         request("security/anonymous", method="PUT", password=password, body=anonymous)
 
-    if not repositories_ready():
+    if not repositories_ready(proxies_by_format):
         raise RuntimeError("Nexus repositories are not available for anonymous reads.")
     print("Nexus PyPI and npm repository groups are configured.")
 

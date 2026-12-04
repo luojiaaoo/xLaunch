@@ -79,7 +79,13 @@ services:
     command: ["python", "/setup/init_nexus.py"]
     volumes:
       - ./docker/nexus/init_nexus.py:/setup/init_nexus.py:ro
-      - ./data/nexus-data:/nexus-data
+      - type: bind
+        source: ./docker/nexus/init.toml
+        target: /setup/init.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./data/nexus-data:/nexus-data:ro
 
 networks:
   default:

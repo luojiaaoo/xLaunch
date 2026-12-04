@@ -4,6 +4,7 @@ __pycache__/
 .env
 /xlaunch/xlaunch.toml
 /docker/opensandbox/opensandbox.toml
+/docker/nexus/init.toml
 /data/
 /frontend/dist/
 /frontend/node_modules/
