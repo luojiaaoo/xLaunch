@@ -68,6 +68,7 @@
 .example-result { width: 100%; overflow-wrap: anywhere; }
 .example-result pre { margin: 0; }
 .example-result h3 { margin: 0 0 8px; font-size: 14px; }
+.example-event-log { height: 100%; overflow-y: auto; padding: 24px; }
 .example-event { border-bottom: 1px solid #dee6f0; }
 .example-event summary { cursor: pointer; padding: 8px 0; }
 .example-event time { float: right; color: #52617a; font-variant-numeric: tabular-nums; }

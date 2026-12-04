@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Checkbox, Drawer, Form, Input, Modal, Select, Space, Tag, Upload } from 'antd'
 import { DownloadOutlined, PlayCircleOutlined, UploadOutlined } from '@ant-design/icons'
 import { encodePath, outputPath, request } from './api'
@@ -133,8 +133,18 @@ export function Example({ systemOptions, onSettled, onExpired }) {
   const [events, setEvents] = useState([])
   const [eventsOpen, setEventsOpen] = useState(false)
   const active = useRef(null)
+  const eventLog = useRef(null)
+  const followEvents = useRef(true)
+
+  const scrollToLatestEvent = useCallback(() => {
+    const log = eventLog.current
+    if (log && followEvents.current) log.scrollTop = log.scrollHeight
+  }, [])
 
   useEffect(() => () => active.current?.abort(), [])
+  useLayoutEffect(() => {
+    if (eventsOpen) scrollToLatestEvent()
+  }, [events, eventsOpen, scrollToLatestEvent])
 
   async function previewFile(file) {
     setPreview({ name: file.name, content: await file.text() })
@@ -198,7 +208,7 @@ export function Example({ systemOptions, onSettled, onExpired }) {
           number: ++eventNumber, time: eventTime.format(new Date()), event,
           payload: JSON.stringify(data, null, 2),
         }
-        setEvents((current) => [entry, ...current.slice(0, eventLimit - 1)])
+        setEvents((current) => [...current.slice(1 - eventLimit), entry])
         switch (event) {
           case 'run.started':
             setResult((current) => ({ ...current, run_id: data.run_id }))
@@ -330,7 +340,10 @@ export function Example({ systemOptions, onSettled, onExpired }) {
       </Form>
       <Card size="small" title="测试结果" extra={
         <Space size={8}>
-          <Button size="small" type="link" onClick={() => setEventsOpen(true)}>实时事件流</Button>
+          <Button size="small" type="link" onClick={() => {
+            followEvents.current = true
+            setEventsOpen(true)
+          }}>实时事件流</Button>
           <Tag color={running ? 'processing' : undefined}>{status}</Tag>
         </Space>
       }>
@@ -356,17 +369,23 @@ export function Example({ systemOptions, onSettled, onExpired }) {
           {result.content != null && <section><h3>最后正文</h3><pre>{result.content}</pre></section>}
         </Space>
       </Card>
-      <Drawer open={eventsOpen} onClose={() => setEventsOpen(false)} title="实时事件流" width={520}>
-        {events.length === 0 && (
-          <span className="example-default">{running ? '等待服务端事件…' : '暂无事件，运行测试后可在这里查看'}</span>
-        )}
-        {events[0]?.number > eventLimit && <p className="example-default">显示最近 {eventLimit} 条事件</p>}
-        {events.map(({ number, time, event, payload }) => (
-          <details key={number} className="example-event">
-            <summary><code>{event}</code><time>{time}</time></summary>
-            <pre>{payload}</pre>
-          </details>
-        ))}
+      <Drawer open={eventsOpen} onClose={() => setEventsOpen(false)} title="实时事件流" width={520}
+        styles={{ body: { padding: 0, overflow: 'hidden' } }}
+        afterOpenChange={(open) => { if (open) scrollToLatestEvent() }}>
+        <div className="example-event-log" ref={eventLog} onScroll={({ currentTarget: log }) => {
+          followEvents.current = log.scrollHeight - log.clientHeight - log.scrollTop <= 2
+        }}>
+          {events.length === 0 && (
+            <span className="example-default">{running ? '等待服务端事件…' : '暂无事件，运行测试后可在这里查看'}</span>
+          )}
+          {events[0]?.number > 1 && <p className="example-default">显示最近 {eventLimit} 条事件</p>}
+          {events.map(({ number, time, event, payload }) => (
+            <details key={number} className="example-event">
+              <summary><code>{event}</code><time>{time}</time></summary>
+              <pre>{payload}</pre>
+            </details>
+          ))}
+        </div>
       </Drawer>
       <Modal open={preview !== null} onCancel={() => setPreview(null)} title={preview?.name} footer={null} centered>
         <pre>{preview?.content}</pre>
