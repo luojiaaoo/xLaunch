@@ -44,7 +44,7 @@ const defaults = {
     + '根据输出 JSON Schema 调用 output_structured_data，提交来源、排名、模型名称和分数，缺失分数填 null。'
     + '在指定的输出文件中分别写入前五名明细和榜单摘要，通过 output_file 逐个提交。最后用有序列表简述实际处理步骤。',
   mcp: JSON.stringify({ xsct: { type: 'streamable-http', url: 'https://xsct.ai/mcp' } }, null, 2),
-  schema: JSON.stringify({
+  schema_properties: JSON.stringify({
     source: { type: 'string', description: '本次查询使用的 XSCT 榜单链接或名称。' },
     models: {
       type: 'array',
@@ -110,8 +110,8 @@ function optionalJson(value, label) {
 
 function buildTestPlan(values, inputs, skills) {
   const outputFiles = lines(values.output_files)
-  const schema = optionalJson(values.schema, '输出字段定义')
-  if (!outputFiles.length && schema == null) {
+  const schemaProperties = optionalJson(values.schema_properties, '输出字段定义')
+  if (!outputFiles.length && schemaProperties == null) {
     throw new Error('请至少填写输出文件路径或输出字段定义。')
   }
   const init = {}
@@ -131,7 +131,7 @@ function buildTestPlan(values, inputs, skills) {
       timeout_minutes: values.timeout_minutes ?? undefined,
       output_files: outputFiles.length ? outputFiles : undefined,
       mcp: optionalJson(values.mcp, 'MCP JSON'),
-      schema,
+      schema_properties: schemaProperties,
       init: managers.length ? init : undefined,
     },
   }
@@ -426,7 +426,7 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
         <Form.Item name="mcp" label="MCP JSON">
           <Input.TextArea className="example-json" rows={6} spellCheck={false} />
         </Form.Item>
-        <Form.Item name="schema" label="输出字段定义（JSON Schema properties）">
+        <Form.Item name="schema_properties" label="输出字段定义（JSON Schema properties）">
           <Input.TextArea className="example-json" rows={8} spellCheck={false} />
         </Form.Item>
         <div className="example-actions">

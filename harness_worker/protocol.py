@@ -141,7 +141,10 @@ class RunRequest(BaseModel):
                     "required": ["output_files"],
                     "properties": {"output_files": {"type": "array"}},
                 },
-                {"required": ["schema"], "properties": {"schema": {"type": "object"}}},
+                {
+                    "required": ["schema_properties"],
+                    "properties": {"schema_properties": {"type": "object"}},
+                },
             ]
         },
     )
@@ -153,16 +156,15 @@ class RunRequest(BaseModel):
         default=None,
         description="需要逐个提交的工作区相对文件路径，顺序不限。",
     )
-    output_properties: dict[str, dict[str, JsonValue]] | None = Field(
+    schema_properties: dict[str, dict[str, JsonValue]] | None = Field(
         default=None,
-        alias="schema",
-        description="输出对象的字段名及其 JSON Schema 定义。",
+        description="输出对象的 JSON Schema properties 映射。",
     )
     mcp: Annotated[dict[McpServerName, McpServer], Field(max_length=8)] | None = None
 
-    @field_validator("output_properties")
+    @field_validator("schema_properties")
     @classmethod
-    def valid_output_properties(
+    def validate_schema_properties(
         cls, properties: dict[str, dict[str, JsonValue]] | None
     ) -> dict[str, dict[str, JsonValue]] | None:
         if properties is not None:
@@ -180,10 +182,10 @@ class RunRequest(BaseModel):
 
     @property
     def output_schema(self) -> dict[str, JsonValue] | None:
-        if self.output_properties is None:
+        if self.schema_properties is None:
             return None
         return strict_output_schema(
-            {"type": "object", "properties": dict(self.output_properties)}
+            {"type": "object", "properties": dict(self.schema_properties)}
         )
 
     @field_validator("output_files")
@@ -195,8 +197,10 @@ class RunRequest(BaseModel):
 
     @model_validator(mode="after")
     def require_output(self) -> Self:
-        if self.output_files is None and self.output_properties is None:
-            raise ValueError("Provide at least one of output_files or schema.")
+        if self.output_files is None and self.schema_properties is None:
+            raise ValueError(
+                "Provide at least one of output_files or schema_properties."
+            )
         return self
 
 

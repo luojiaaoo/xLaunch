@@ -53,7 +53,7 @@ Compose 将 `xlaunch/xlaunch.toml` 以只读方式挂载到 API 容器中。各 
 
 ```powershell
 $auth = "Authorization: Bearer $env:HARNESS_JWT"
-'{"user_id":"u-42","prompt":"Summarize this note in one sentence: The prototype is running in Docker.","schema":{"summary":{"type":"string"}}}' |
+'{"user_id":"u-42","prompt":"Summarize this note in one sentence: The prototype is running in Docker.","schema_properties":{"summary":{"type":"string"}}}' |
   curl.exe -N http://127.0.0.1:8000/api/harness -H $auth -H "Content-Type: application/json" --data-binary "@-"
 ```
 
@@ -90,7 +90,7 @@ docker compose --profile setup run --rm nexus-init
 
 ## 请求和事件
 
-`prompt` 是必填文本。`output_files` 和 `schema` 至少提供一个，两个都省略或为 `null` 时返回 HTTP 422。Agent 只获得请求所指定的输出工具。需要输入文件时，先通过附件接口上传，然后在运行请求中传入返回的 `run_id`。工作区提供目录列表、查找文件、内容搜索、读取、写入、局部替换和删除工具。每个请求有独立工作区，文件随沙箱销毁。
+`prompt` 是必填文本。`output_files` 和 `schema_properties` 至少提供一个，两个都省略或为 `null` 时返回 HTTP 422。Agent 只获得请求所指定的输出工具。需要输入文件时，先通过附件接口上传，然后在运行请求中传入返回的 `run_id`。工作区提供目录列表、查找文件、内容搜索、读取、写入、局部替换和删除工具。每个请求有独立工作区，文件随沙箱销毁。
 
 ### 上传输入附件
 
@@ -126,7 +126,7 @@ curl.exe -H $auth -F "file=@SKILL.md" http://127.0.0.1:8000/api/harness/skill
 ```json
 {
   "prompt": "使用 search 服务查找报告",
-  "schema": { "reports": { "type": "array", "items": { "type": "string" } } },
+  "schema_properties": { "reports": { "type": "array", "items": { "type": "string" } } },
   "mcp": {
     "search": {
       "url": "https://tools.example.com/mcp",
@@ -145,7 +145,7 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 ```json
 {
   "prompt": "用 jq 提取 JSON {\"status\":\"ready\"} 中的 status 字段",
-  "schema": { "status": { "type": "string" } },
+  "schema_properties": { "status": { "type": "string" } },
   "init": {
     "apt": ["jq"],
     "python": ["requests==2.32.5"],
@@ -156,7 +156,7 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 
 沙箱内的 Worker 代码和自身的 Python 环境位于 `/opt/xlaunch`，进程和 Agent 文件工具都在 `/runtime/workspace` 工作。APT 使用沙箱的 Debian 软件源。业务 Python wheel 安装到 `/runtime/.venv`，npm 包安装到 `/runtime/node_modules`，npm 安装期间跳过生命周期脚本。安装命令在 Worker 获得模型凭据前执行。安装失败时 API 记录服务端日志，调用状态更新为 `failed`，事件流随即结束。
 
-`schema` 可选，直接填写 JSON Schema `properties` 的字段映射。服务端补齐根对象，自动将对象中的字段设为必填并禁止额外字段。允许空值的字段可在 `type` 中加入 `"null"`，例如 `{"type": ["number", "null"]}`。传入 `schema` 时，Agent 必须调用启用了 `strict: true` 的 `output_structured_data`。字段定义需使用模型服务支持的严格模式 JSON Schema。工具再次校验提交的对象，校验成功后，API 在 `output.structured` 的 `data` 字段发送序列化后的 JSON 字符串。如果运行结束前没有通过校验的数据，终态是 `run.error`，错误码为 `structured_output_required`。
+`schema_properties` 可选，直接填写 JSON Schema `properties` 的字段映射。服务端补齐根对象，自动将对象中的字段设为必填并禁止额外字段。允许空值的字段可在 `type` 中加入 `"null"`，例如 `{"type": ["number", "null"]}`。传入 `schema_properties` 时，Agent 必须调用启用了 `strict: true` 的 `output_structured_data`。字段定义需使用模型服务支持的严格模式 JSON Schema。工具再次校验提交的对象，校验成功后，API 在 `output.structured` 的 `data` 字段发送序列化后的 JSON 字符串。如果运行结束前没有通过校验的数据，终态是 `run.error`，错误码为 `structured_output_required`。
 
 `output_files` 可选，接受 1 至 128 个互不重复的工作区相对文件路径。Agent 为每份文件调用一次 `output_file`，顺序不限。工具会拒绝清单外、重复提交和不存在的文件。Worker 结束时仍有文件未提交，API 会返回 `output_files_required`。无需文件输出时省略 `output_files`。
 
@@ -164,7 +164,7 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 {
   "prompt": "将「项目已完成验收」写成一句摘要，保存到 summary.md 并提交该文件。",
   "output_files": ["summary.md"],
-  "schema": {
+  "schema_properties": {
     "summary": {
       "type": "string",
       "description": "概括项目验收结果的一句话，与报告文件中的摘要一致。"

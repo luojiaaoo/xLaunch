@@ -36,12 +36,12 @@ token = jwt.encode(
 $base = 'http://127.0.0.1:8000'
 $auth = "Authorization: Bearer $env:HARNESS_JWT"
 
-@{ prompt = 'Summarize this note in one sentence: The project passed acceptance.'; user_id = 'u-42'; schema = @{ summary = @{ type = 'string' } } } |
+@{ prompt = 'Summarize this note in one sentence: The project passed acceptance.'; user_id = 'u-42'; schema_properties = @{ summary = @{ type = 'string' } } } |
   ConvertTo-Json -Depth 4 -Compress |
   curl.exe -sS -N "$base/api/harness" -H $auth -H 'Content-Type: application/json' -H 'Accept: text/event-stream' --data-binary '@-'
 ```
 
-`POST /api/harness` 接收 JSON。必填 `prompt`，并至少提供 `output_files` 或 `schema` 中的一项。两项均省略或为 `null` 时返回 HTTP 422。Agent 只获得对应的输出工具。接口拒绝未定义的字段。
+`POST /api/harness` 接收 JSON。必填 `prompt`，并至少提供 `output_files` 或 `schema_properties` 中的一项。两项均省略或为 `null` 时返回 HTTP 422。Agent 只获得对应的输出工具。接口拒绝未定义的字段。
 
 | 字段 | 格式与用途 |
 | --- | --- |
@@ -51,7 +51,7 @@ $auth = "Authorization: Bearer $env:HARNESS_JWT"
 | `run_id` | 附件上传返回的 ID，由 32 位小写十六进制字符组成。无附件时省略，由服务生成。 |
 | `skill_id` | 技能上传返回的 UUID。 |
 | `output_files` | 要提交的工作区相对路径数组，包含 1–128 个不同路径，每个路径最长 256 字符，例如 `reports/summary.md`。使用 `/` 分隔目录。省略时无需提交文件。 |
-| `schema` | 输出对象的字段到 JSON Schema 定义的映射。服务会补齐根对象，并将对象的 `properties` 中的字段设为必填，禁止额外字段。校验时补齐根对象后的 JSON 长度上限为 16,000 字符。允许空值的字段可用 `{"type":["number","null"]}`。 |
+| `schema_properties` | 输出对象的 JSON Schema `properties` 映射。服务会补齐根对象，并将对象的 `properties` 中的字段设为必填，禁止额外字段。校验时补齐根对象后的 JSON 长度上限为 16,000 字符。允许空值的字段可用 `{"type":["number","null"]}`。 |
 | `mcp` | MCP 服务名到连接配置的映射，最多 8 个服务。 |
 | `init` | 每次在新沙箱中安装的依赖，按 `apt`、`python`、`npm` 顺序执行，每类最多 32 项。示例 `{"python":["requests==2.32.5"]}`。 |
 
@@ -62,7 +62,7 @@ $auth = "Authorization: Bearer $env:HARNESS_JWT"
   "prompt": "把‘项目已通过验收’写成一句摘要，提交结构化摘要，并把同一句话写入 reports/summary.md 后提交该文件。",
   "user_id": "u-42",
   "output_files": ["reports/summary.md"],
-  "schema": {
+  "schema_properties": {
     "summary": {
       "type": "string",
       "description": "概括项目验收结果的一句话，与报告文件中的摘要一致。"
@@ -108,7 +108,7 @@ curl.exe -fsS "$base/api/harness/skill" -H $auth -F 'file=@report-style.zip'
 ```json
 {
   "prompt": "使用 catalog 服务查询报告目录，并列出最新的三个条目。",
-  "schema": { "entries": { "type": "array", "items": { "type": "string" } } },
+  "schema_properties": { "entries": { "type": "array", "items": { "type": "string" } } },
   "mcp": {
     "catalog": {
       "url": "https://tools.example.com/mcp",

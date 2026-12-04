@@ -59,7 +59,7 @@ async def execute_worker(
     worker_request = WorkerRequest(
         prompt=request.prompt,
         output_files=request.output_files,
-        schema=request.output_properties,
+        schema_properties=request.schema_properties,
         mcp=request.mcp,
         attachments=list(inputs) if inputs else None,
     )
@@ -139,7 +139,7 @@ async def execute_worker(
                     },
                 )
             elif event.type == "output.structured":
-                if request.output_properties is None:
+                if request.schema_properties is None:
                     raise ValueError("Unexpected structured output.")
                 data = {
                     **event.data,
@@ -192,7 +192,7 @@ async def execute_worker(
         raise WorkerExecutionError(
             "Worker exited without sending worker.done.", stderr_tail.strip()
         )
-    if request.output_properties is not None and not has_structured_output:
+    if request.schema_properties is not None and not has_structured_output:
         raise StructuredOutputRequired("Worker did not submit valid structured output.")
     if remaining_files:
         raise OutputFilesRequired("Worker did not submit all requested output files.")
