@@ -99,6 +99,12 @@ function CredentialDialog({ mode, open, onClose, onSubmit, onExpired }) {
   const [busy, setBusy] = useState(false)
   const isLogin = mode === 'login'
 
+  function generateSecret() {
+    const bytes = crypto.getRandomValues(new Uint8Array(32))
+    const secret = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+    form.setFieldValue('jwt_secret', secret)
+  }
+
   async function submit(values) {
     setError('')
     setBusy(true)
@@ -143,8 +149,13 @@ function CredentialDialog({ mode, open, onClose, onSubmit, onExpired }) {
           ]}>
             <Input placeholder="例如 billing" autoComplete="off" />
           </Form.Item>
-          <Form.Item name="jwt_secret" label="JWT 密钥" rules={[{ required: true, min: 32, max: 1024 }]}>
-            <Input.Password placeholder="至少 32 个字符的随机密钥" autoComplete="new-password" />
+          <Form.Item label="JWT 密钥" htmlFor="system-jwt-secret" required>
+            <Space.Compact block>
+              <Form.Item name="jwt_secret" rules={[{ required: true, min: 32, max: 1024 }]} noStyle>
+                <Input.Password id="system-jwt-secret" placeholder="至少 32 个字符的随机密钥" autoComplete="new-password" />
+              </Form.Item>
+              <Button htmlType="button" onClick={generateSecret} disabled={busy}>自动生成</Button>
+            </Space.Compact>
           </Form.Item>
         </>}
         <Button type="primary" htmlType="submit" loading={busy} block>
