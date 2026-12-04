@@ -7,7 +7,7 @@ import {
   ApiOutlined, CopyOutlined, DownloadOutlined, ExperimentOutlined, EyeInvisibleOutlined,
   EyeOutlined, HistoryOutlined, LogoutOutlined, PlusOutlined, ReloadOutlined, RocketOutlined,
 } from '@ant-design/icons'
-import { downloadUrl, outputPath, request } from './api'
+import { downloadUrl, request } from './api'
 import { Example } from './Example'
 
 const statuses = {
@@ -186,7 +186,7 @@ function FileLinks({ id, type, files }) {
     <Space wrap>
       {files.map((filename) => (
         <Button key={filename} icon={<DownloadOutlined />} size="small" href={downloadUrl(id, type, filename)} download>
-          {type === 'output' ? outputPath(filename) : filename}
+          {filename}
         </Button>
       ))}
     </Space>

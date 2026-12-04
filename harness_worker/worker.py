@@ -96,9 +96,9 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             + dumps(request.attachments, ensure_ascii=False)
         )
     pending_outputs: dict[str, str] = {}
-    remaining_files = set(request.output_paths or ())
-    if request.output_paths is not None:
-        paths = dumps(request.output_paths, ensure_ascii=False)
+    remaining_files = set(request.output_files or ())
+    if request.output_files is not None:
+        paths = dumps(request.output_files, ensure_ascii=False)
         pending_outputs["output.file"] = f"Submit the requested output files: {paths}"
         prompt += (
             "\n\nBefore finishing, call output_file once for each of the following "
@@ -137,7 +137,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
     output_file = output_file_tool(
         SyncPath(workspace),
         emit_output,
-        output_paths=request.output_paths,
+        output_files=request.output_files,
     )
     structured_output = structured_output_tool(output_schema, emit_output)
     shell = shell_tool(SyncPath(workspace))

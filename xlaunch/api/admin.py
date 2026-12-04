@@ -13,7 +13,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import load_only
 from sqlmodel import select
 
-from harness_worker.protocol import OutputFileReference
 from xlaunch.api.auth import (
     ADMIN_COOKIE,
     ADMIN_COOKIE_PATH,
@@ -252,13 +251,11 @@ async def download_run_input(record: RecordDep, filename: str) -> FileResponse:
     return await input_download(record.system_id, record.run_id, filename)
 
 
-@protected.get("/runs/{record_id}/output/{reference:path}", response_class=FileResponse)
-async def download_run_output(
-    record: RecordDep, reference: OutputFileReference
-) -> FileResponse:
-    if reference not in record.output_files:
+@protected.get("/runs/{record_id}/output/{filename:path}", response_class=FileResponse)
+async def download_run_output(record: RecordDep, filename: str) -> FileResponse:
+    if filename not in record.output_files:
         raise HTTPException(status_code=404, detail="Output file not found")
-    return await output_download(record.system_id, record.run_id, reference)
+    return await output_download(record.system_id, record.run_id, filename)
 
 
 @protected.get("/runs/{record_id}/skill", response_class=FileResponse)

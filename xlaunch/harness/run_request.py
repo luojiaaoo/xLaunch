@@ -1,12 +1,14 @@
 """Harness 运行参数和沙箱依赖声明。"""
 
+from os.path import normcase
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from harness_worker.protocol import RunRequest
+from harness_worker.protocol import RunRequest, validate_file_tree
 from xlaunch.identifiers import RunId, UserId
+from xlaunch.storage.run_files import is_archive_filename
 
 PythonPackage = Annotated[
     str,
@@ -55,3 +57,17 @@ class HarnessRequest(RunRequest):
     skill_id: UUID | None = None
     run_id: RunId | None = None
     user_id: UserId | None = None
+
+    @field_validator("output_files")
+    @classmethod
+    def validate_archive_paths(cls, paths: list[str] | None) -> list[str] | None:
+        if paths is not None:
+            if not all(
+                is_archive_filename(part) for path in paths for part in path.split("/")
+            ):
+                raise ValueError("Output paths must use valid archive filenames.")
+            names = {normcase(path).replace("\\", "/"): path for path in paths}
+            if len(names) != len(paths):
+                raise ValueError("Output paths must be unique.")
+            validate_file_tree(names)
+        return paths

@@ -49,7 +49,7 @@ $auth = "Authorization: Bearer $env:HARNESS_JWT"
 | `user_id` | 业务方传入的用户标识，用于管理台筛选。去除首尾空白后长度为 1–128 字符。认证以 JWT 为准。 |
 | `run_id` | 附件上传返回的 ID，由 32 位小写十六进制字符组成。无附件时省略，由服务生成。 |
 | `skill_id` | 技能上传返回的 UUID。 |
-| `output_paths` | 要提交的工作区相对路径数组，包含 1–128 个不同路径，每个路径最长 256 字符，例如 `reports/summary.md`。使用 `/` 分隔目录。省略时无需提交文件。 |
+| `output_files` | 要提交的工作区相对路径数组，包含 1–128 个不同路径，每个路径最长 256 字符，例如 `reports/summary.md`。使用 `/` 分隔目录。省略时无需提交文件。 |
 | `schema` | 输出对象的字段到 JSON Schema 定义的映射。服务会补齐根对象，并将对象的 `properties` 中的字段设为必填，禁止额外字段。校验时补齐根对象后的 JSON 长度上限为 16,000 字符。允许空值的字段可用 `{"type":["number","null"]}`。 |
 | `mcp` | MCP 服务名到连接配置的映射，最多 8 个服务。 |
 | `init` | 每次在新沙箱中安装的依赖，按 `apt`、`python`、`npm` 顺序执行，每类最多 32 项。示例 `{"python":["requests==2.32.5"]}`。 |
@@ -60,7 +60,7 @@ $auth = "Authorization: Bearer $env:HARNESS_JWT"
 {
   "prompt": "把‘项目已通过验收’写成一句摘要，提交结构化摘要，并把同一句话写入 reports/summary.md 后提交该文件。",
   "user_id": "u-42",
-  "output_paths": ["reports/summary.md"],
+  "output_files": ["reports/summary.md"],
   "schema": {
     "summary": { "type": "string" }
   }
@@ -80,7 +80,7 @@ $upload = curl.exe -fsS "$base/api/harness/input" -H $auth -F 'files=@notes.txt'
   ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or -not $upload.run_id) { throw 'Input upload failed.' }
 
-@{ prompt = 'Summarize notes.txt and table.xlsx, then submit reports/summary.md.'; run_id = $upload.run_id; output_paths = @('reports/summary.md') } |
+@{ prompt = 'Summarize notes.txt and table.xlsx, then submit reports/summary.md.'; run_id = $upload.run_id; output_files = @('reports/summary.md') } |
   ConvertTo-Json -Compress |
   curl.exe -sS -N "$base/api/harness" -H $auth -H 'Content-Type: application/json' -H 'Accept: text/event-stream' --data-binary '@-'
 ```
@@ -146,7 +146,7 @@ data: {"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 | `tool.started` | `call_id`、`name`、`arguments`。可用 `call_id` 关联开始和结束。 |
 | `tool.completed` | `call_id`、`name`、`ok`、`result`，抛出异常时 `result` 为 `null`，并附 `error` 异常类型。 |
 | `output.structured` | `data` 为已经过校验的 JSON 字符串。 |
-| `output.file` | `path` 是工作区相对路径，`reference` 是下载标识，`url` 是已编码的相对下载地址。每保存一个文件发送一次。 |
+| `output.file` | `path` 是沙箱原始工作区相对路径，`url` 是已编码的相对下载地址。每保存一个文件发送一次。 |
 | `run.completed` | 成功终态。 |
 | `run.error` | 失败终态。包含 `code`、`reason` 和可为空字符串的 `traceback`。 |
 
@@ -159,7 +159,7 @@ curl.exe -fsS "$base$outputUrl" -H $auth -o summary.md
 
 | 下载接口 | 地址参数 |
 | --- | --- |
-| `GET /api/harness/output/{run_id}/{reference}` | 使用 `output.file` 事件的 `run_id` 和完整 `reference`。自行拼接时逐段编码路径，保留 `/` 分隔符。 |
+| `GET /api/harness/output/{run_id}/{path}` | 使用 `output.file` 事件的 `run_id` 和 `path`。自行拼接时逐段编码路径，保留 `/` 分隔符。 |
 | `GET /api/harness/input/{run_id}/{filename}` | 使用上传返回的 `run_id` 和原始文件名，文件名按 URL 路径段编码。 |
 | `GET /api/harness/skill/{skill_id}` | 使用上传返回的 `skill_id`，响应为上传原件。 |
 
@@ -190,7 +190,7 @@ HTTP 200 表示流已建立。收到 `run.completed` 后再确认整次运行成
 | `GET /api/admin/runs` | 查询调用历史，支持 `system_id`、`user_id`、`status`、`page` 和 `page_size`。页码从 1 开始，页大小默认 20、最大 100，返回 `items` 和 `total`。 |
 | `GET /api/admin/runs/{record_id}` | 查询某次运行的详细记录。 |
 | `GET /api/admin/runs/{record_id}/input/{filename}` | 下载记录中的附件。 |
-| `GET /api/admin/runs/{record_id}/output/{reference}` | 下载记录中的输出文件。 |
+| `GET /api/admin/runs/{record_id}/output/{path}` | 使用运行记录 `output_files` 中的路径下载对应文件。 |
 | `GET /api/admin/runs/{record_id}/skill` | 下载记录关联的技能。 |
 
 `record_id` 取自历史列表条目的数字 `id`。`run_id` 可用于在列表结果中关联业务侧记录。同一个附件 `run_id` 下可能有多条历史记录，按 `record_id` 定位具体的运行。`status` 支持 `running`、`completed`、`failed` 和 `cancelled`。

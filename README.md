@@ -139,19 +139,19 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 
 `schema` 可选，直接填写 JSON Schema `properties` 的字段映射。服务端补齐根对象，自动将对象中的字段设为必填并禁止额外字段。允许空值的字段可在 `type` 中加入 `"null"`，例如 `{"type": ["number", "null"]}`。传入 `schema` 时，Agent 必须调用启用了 `strict: true` 的 `output_structured_data`。字段定义需使用模型服务支持的严格模式 JSON Schema。工具再次校验提交的对象，校验成功后，API 在 `output.structured` 的 `data` 字段发送序列化后的 JSON 字符串。如果运行结束前没有通过校验的数据，终态是 `run.error`，错误码为 `structured_output_required`。
 
-`output_paths` 可选，接受 1 至 128 个互不重复的工作区相对文件路径。Agent 为每份文件调用一次 `output_file`，顺序不限。工具会拒绝清单外、重复提交和不存在的文件。Worker 结束时仍有文件未提交，API 会返回 `output_files_required`。无需文件输出时省略 `output_paths`。
+`output_files` 可选，接受 1 至 128 个互不重复的工作区相对文件路径。Agent 为每份文件调用一次 `output_file`，顺序不限。工具会拒绝清单外、重复提交和不存在的文件。Worker 结束时仍有文件未提交，API 会返回 `output_files_required`。无需文件输出时省略 `output_files`。
 
 ```json
 {
   "prompt": "将「项目已完成验收」写成一句摘要，保存到 summary.md 并提交该文件。",
-  "output_paths": ["summary.md"],
+  "output_files": ["summary.md"],
   "schema": {
     "summary": {"type": "string"}
   }
 }
 ```
 
-API 通过 OpenSandbox 读取并保存每份文件的原始内容。每份文件保存成功后发出一条 `output.file`，下载地址为 `GET /api/harness/output/<run_id>/<reference>`，需要所属系统的 Bearer JWT。每次运行的输出文件总大小上限为 32 MiB。同一 `run_id` 的重复运行独立保存各次产物。
+API 通过 OpenSandbox 读取每份文件的原始内容，并按工作区相对路径保存到 `output/` 下。每份文件保存成功后发出一条 `output.file`，下载地址为 `GET /api/harness/output/<run_id>/<path>`，需要所属系统的 Bearer JWT。每次运行的输出文件总大小上限为 32 MiB。重复使用同一 `run_id` 时，成功提交的同路径文件会覆盖旧文件。
 
 | SSE 事件 | `data` 字段 |
 | --- | --- |
@@ -164,7 +164,7 @@ API 通过 OpenSandbox 读取并保存每份文件的原始内容。每份文件
 | `tool.started` | `run_id`、`call_id`、`name`、`arguments`（JSON 对象） |
 | `tool.completed` | `run_id`、`call_id`、`name`、`ok`、`result`（返回文本，抛出异常时为 `null`）、可选的 `error`（异常类型） |
 | `output.structured` | `run_id`、`data`（可解析的 JSON 字符串） |
-| `output.file` | `run_id`、`path`（原始工作区相对路径）、`reference`（下载标识）、`url`（相对下载地址） |
+| `output.file` | `run_id`、`path`（沙箱原始工作区相对路径）、`url`（相对下载地址） |
 | `run.completed` | `run_id` |
 | `run.error` | `run_id`、`code`、`reason`（Worker 执行失败或交付结果缺失）、`traceback`（Worker 的标准错误输出，可以为空） |
 

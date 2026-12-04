@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Checkbox, Drawer, Form, Input, Modal, Select, Space, Tag, Typography, Upload } from 'antd'
 import { CodeOutlined, DownloadOutlined, PlayCircleOutlined, UploadOutlined } from '@ant-design/icons'
-import { encodePath, outputPath, request } from './api'
+import { request } from './api'
 import { buildCurlScript, harnessUrl, inputUploadPath, signTestToken, skillUploadPath, testTokenPath } from './testRequests'
 
 const leaderboardPath = 'leaderboard.md'
@@ -32,7 +32,7 @@ const skill = new File([
 const defaults = {
   user_id: 'leaderboard-demo',
   use_example_files: true,
-  output_paths: [leaderboardPath, summaryPath].join('\n'),
+  output_files: [leaderboardPath, summaryPath].join('\n'),
   prompt: '读取上传的任务附件并参考技能说明。调用 XSCT MCP 的 get_leaderboard 查询大模型榜单。'
     + '根据输出 JSON Schema 调用 output_structured_data，提交来源、排名、模型名称和分数，缺失分数填 null。'
     + '在指定的输出文件中分别写入前五名明细和榜单摘要，通过 output_file 逐个提交。最后用有序列表简述实际处理步骤。',
@@ -53,13 +53,13 @@ const defaults = {
   }, null, 2),
 }
 
-async function harnessRequest(path, token, { json, body, signal } = {}) {
+async function harnessRequest(url, token, { json, body, signal } = {}) {
   const headers = { Authorization: `Bearer ${token}` }
   if (json) {
     headers['Content-Type'] = 'application/json'
     headers.Accept = 'text/event-stream'
   }
-  const response = await fetch(`${harnessUrl}${path}`, {
+  const response = await fetch(url, {
     method: json || body ? 'POST' : 'GET',
     headers,
     body: json ? JSON.stringify(json) : body,
@@ -101,7 +101,7 @@ function optionalJson(value, label) {
 }
 
 function buildTestPlan(values, inputs, skills) {
-  const outputPaths = lines(values.output_paths)
+  const outputFiles = lines(values.output_files)
   const init = {}
   for (const { manager } of dependencyFields) {
     const packages = lines(values.init?.[manager])
@@ -116,7 +116,7 @@ function buildTestPlan(values, inputs, skills) {
     payload: {
       user_id: values.user_id.trim(),
       prompt: values.prompt,
-      output_paths: outputPaths.length ? outputPaths : undefined,
+      output_files: outputFiles.length ? outputFiles : undefined,
       mcp: optionalJson(values.mcp, 'MCP JSON'),
       schema: optionalJson(values.schema, '输出字段定义'),
       init: managers.length ? init : undefined,
@@ -244,19 +244,19 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
         setStatus('正在上传输入文件')
         const input = new FormData()
         plan.inputFiles.forEach((file) => input.append('files', file))
-        const { run_id } = await (await harnessRequest(inputUploadPath, token, { body: input, signal })).json()
+        const { run_id } = await (await harnessRequest(`${harnessUrl}${inputUploadPath}`, token, { body: input, signal })).json()
         runId = run_id
       }
       if (plan.skillFile) {
         setStatus('正在上传技能')
         const bundle = new FormData()
         bundle.append('file', plan.skillFile)
-        const { skill_id } = await (await harnessRequest(skillUploadPath, token, { body: bundle, signal })).json()
+        const { skill_id } = await (await harnessRequest(`${harnessUrl}${skillUploadPath}`, token, { body: bundle, signal })).json()
         skillId = skill_id
       }
       setResult({ run_id: runId, skill_id: skillId, system_id: values.system_id })
       setStatus('正在启动运行')
-      const response = await harnessRequest('', token, {
+      const response = await harnessRequest(harnessUrl, token, {
         json: { ...plan.payload, run_id: runId, skill_id: skillId },
         signal,
       })
@@ -293,7 +293,7 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
             break
           case 'output.file':
             setResult((current) => ({
-              ...current, output_files: [...(current.output_files ?? []), data.reference],
+              ...current, output_files: [...(current.output_files ?? []), { path: data.path, url: data.url }],
             }))
             break
           case 'content':
@@ -327,12 +327,11 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
     }
   }
 
-  async function download(reference) {
+  async function download({ path, url }) {
     try {
-      const path = `/output/${result.run_id}/${encodePath(reference)}`
       const token = await getToken(result.system_id, form.getFieldValue('jwt_secret'))
-      const response = await harnessRequest(path, token)
-      downloadFile(await response.blob(), outputPath(reference).split('/').at(-1))
+      const response = await harnessRequest(url, token)
+      downloadFile(await response.blob(), path.split('/').at(-1))
     } catch (err) {
       if (err.status === 401 && onExpired) onExpired()
       else setError(err.message)
@@ -391,7 +390,7 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
         <Form.Item name="prompt" label="任务提示词" rules={[{ required: true, whitespace: true }]}>
           <Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} />
         </Form.Item>
-        <Form.Item name="output_paths" label="输出文件路径">
+        <Form.Item name="output_files" label="输出文件路径">
           <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="每行一个工作区相对路径，可留空" />
         </Form.Item>
         <Form.Item name="mcp" label="MCP JSON">
@@ -423,9 +422,9 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
           {result.mcpTool && <div>MCP 工具 <code>{result.mcpTool}</code></div>}
           <section>
             <h3>输出文件</h3>
-            {result.output_files?.length ? <Space wrap>{result.output_files.map((reference) => (
-              <Button key={reference} icon={<DownloadOutlined />} onClick={() => download(reference)}>
-                {outputPath(reference)}
+            {result.output_files?.length ? <Space wrap>{result.output_files.map((file) => (
+              <Button key={file.path} icon={<DownloadOutlined />} onClick={() => download(file)}>
+                {file.path}
               </Button>
             ))}</Space> : <span className="example-default">暂无输出文件</span>}
           </section>

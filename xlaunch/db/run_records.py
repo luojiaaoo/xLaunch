@@ -65,7 +65,7 @@ def _record_event(
             case "output.structured":
                 record.structured_output = str(data["data"])
             case "output.file":
-                record.output_files = [*record.output_files, str(data["reference"])]
+                record.output_files = [*record.output_files, str(data["path"])]
             case "run.completed":
                 record.status = "completed"
             case "run.failed":

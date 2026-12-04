@@ -13,7 +13,6 @@ from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel
 
-from harness_worker.protocol import OutputFileReference
 from xlaunch.api.auth import SystemDep
 from xlaunch.api.database import DatabaseDep
 from xlaunch.api.downloads import (
@@ -138,11 +137,11 @@ async def harness(
         yield ServerSentEvent(event=event, raw_data=dumps(data, ensure_ascii=False))
 
 
-@router.get("/harness/output/{run_id}/{reference:path}", response_class=FileResponse)
+@router.get("/harness/output/{run_id}/{filename:path}", response_class=FileResponse)
 async def download_output(
-    run_id: RunId, reference: OutputFileReference, system_id: SystemDep
+    run_id: RunId, filename: str, system_id: SystemDep
 ) -> FileResponse:
-    return await output_download(system_id, run_id, reference)
+    return await output_download(system_id, run_id, filename)
 
 
 @router.get("/harness/input/{run_id}/{filename:path}", response_class=FileResponse)

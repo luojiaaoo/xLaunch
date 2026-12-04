@@ -37,19 +37,7 @@ def validate_workspace_path(name: str) -> str:
 
 
 WorkspacePath = Annotated[FileName, AfterValidator(validate_workspace_path)]
-OutputPaths = Annotated[list[WorkspacePath], Field(min_length=1, max_length=128)]
-
-
-def validate_output_reference(name: str) -> str:
-    validate_workspace_path(name.split("/", 1)[1])
-    return name
-
-
-OutputFileReference = Annotated[
-    str,
-    StringConstraints(pattern=r"^[0-9a-f]{32}/", max_length=289),
-    AfterValidator(validate_output_reference),
-]
+OutputFiles = Annotated[list[WorkspacePath], Field(min_length=1, max_length=128)]
 
 
 def validate_file_tree[T](files: dict[str, T]) -> dict[str, T]:
@@ -149,7 +137,7 @@ class RunRequest(BaseModel):
     prompt: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16_000)
     ]
-    output_paths: OutputPaths | None = Field(
+    output_files: OutputFiles | None = Field(
         default=None,
         description="需要逐个提交的工作区相对文件路径，顺序不限。",
     )
@@ -186,9 +174,9 @@ class RunRequest(BaseModel):
             {"type": "object", "properties": dict(self.output_properties)}
         )
 
-    @field_validator("output_paths")
+    @field_validator("output_files")
     @classmethod
-    def unique_output_paths(cls, paths: list[str] | None) -> list[str] | None:
+    def unique_output_files(cls, paths: list[str] | None) -> list[str] | None:
         if paths is not None and len(set(paths)) != len(paths):
             raise ValueError("Output paths must not contain duplicates.")
         return paths

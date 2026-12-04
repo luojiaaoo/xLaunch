@@ -27,7 +27,3 @@ export function downloadUrl(recordId, type, filename) {
 export function encodePath(path) {
   return path.split('/').map(encodeURIComponent).join('/')
 }
-
-export function outputPath(reference) {
-  return reference.slice(reference.indexOf('/') + 1)
-}

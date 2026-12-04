@@ -2,7 +2,6 @@
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
-from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
@@ -24,16 +23,20 @@ class InvalidInputUpload(ValueError):
     """上传文件名无效或重复。"""
 
 
+def is_archive_filename(name: str) -> bool:
+    return (
+        name not in {"", ".", ".."}
+        and len(name.encode("utf-8")) <= 255
+        and not name.endswith((".", " "))
+        and not any(c in '/\\:*?"<>|' or ord(c) < 32 or ord(c) == 127 for c in name)
+        and not PureWindowsPath(name).is_reserved()
+    )
+
+
 def _save_inputs(root: Path, files: list[tuple[str, BinaryIO]]) -> str:
     names: set[str] = set()
     for name, _ in files:
-        if (
-            name in {"", ".", ".."}
-            or len(name.encode("utf-8")) > 255
-            or name.endswith((".", " "))
-            or any(c in '/\\:*?"<>|' or ord(c) < 32 or ord(c) == 127 for c in name)
-            or PureWindowsPath(name).is_reserved()
-        ):
+        if not is_archive_filename(name):
             raise InvalidInputUpload("Upload filenames must be valid plain filenames.")
         key = name.casefold()
         if key in names:
@@ -76,6 +79,20 @@ async def find_inputs(system_id: str, run_id: str) -> dict[str, Path] | None:
     return await asyncify(_find_inputs)(paths, system_id, run_id)
 
 
+async def _run_archive(system_id: str, run_id: str) -> AsyncPath:
+    paths = await load_paths_config()
+    return (await AsyncPath(paths.archives).resolve()) / system_id / run_id
+
+
+async def _output_path(root: AsyncPath, filename: str) -> AsyncPath | None:
+    if len(filename) > 256 or not all(
+        is_archive_filename(part) for part in filename.split("/")
+    ):
+        return None
+    path = root / "output" / filename
+    return path if await path.resolve() == path else None
+
+
 async def save_output(
     system_id: str,
     run_id: str,
@@ -83,19 +100,17 @@ async def save_output(
     *,
     max_bytes: int,
     read_file: Callable[[str], Awaitable[AsyncGenerator[bytes, None]]],
-) -> tuple[str, int]:
-    paths = await load_paths_config()
-    directory = AsyncPath(paths.archives) / system_id / run_id / "output" / "files"
-    await directory.mkdir(parents=True, exist_ok=True)
-    output_id = uuid4().hex
+) -> int:
+    root = await _run_archive(system_id, run_id)
+    path = await _output_path(root, filename)
+    if path is None:
+        raise ValueError("Invalid output archive path.")
+    await path.parent.mkdir(parents=True, exist_ok=True)
     size = 0
-    with TemporaryDirectory(dir=directory) as staging:
-        pending = AsyncPath(staging) / output_id
-        await pending.mkdir()
-        # 工作区路径保留在下载地址中，宿主机文件名使用固定长度的摘要。
-        destination = pending / sha256(filename.encode()).hexdigest()
+    with TemporaryDirectory(dir=root) as staging:
+        pending = AsyncPath(staging) / "file"
         async with (
-            await destination.open("xb") as target,
+            await pending.open("xb") as target,
             aclosing(await read_file(filename)) as chunks,
         ):
             async for chunk in chunks:
@@ -103,22 +118,13 @@ async def save_output(
                 if size > max_bytes:
                     raise RuntimeError("Output files exceed 32 MiB.")
                 await target.write(chunk)
-        await pending.rename(directory / output_id)
-    return f"{output_id}/{filename}", size
+        await pending.replace(path)
+    return size
 
 
-async def find_output(system_id: str, run_id: str, reference: str) -> AsyncPath | None:
-    paths = await load_paths_config()
-    root = (await AsyncPath(paths.archives).resolve()) / system_id
-    output_id, filename = reference.split("/", 1)
-    path = (
-        root
-        / run_id
-        / "output"
-        / "files"
-        / output_id
-        / sha256(filename.encode()).hexdigest()
-    )
-    if await path.resolve() == path and await path.is_file():
+async def find_output(system_id: str, run_id: str, filename: str) -> AsyncPath | None:
+    root = await _run_archive(system_id, run_id)
+    path = await _output_path(root, filename)
+    if path is not None and await path.is_file():
         return path
     return None

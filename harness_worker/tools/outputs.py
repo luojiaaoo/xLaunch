@@ -32,10 +32,10 @@ def output_file_tool(
     workspace: Path,
     emit: Callable[[WorkerEvent], None],
     *,
-    output_paths: list[str] | None = None,
+    output_files: list[str] | None = None,
 ) -> FunctionTool:
     root = workspace.resolve()
-    remaining = set(output_paths or ())
+    remaining = set(output_files or ())
 
     @tool
     async def output_file(path: WorkspacePath) -> str:

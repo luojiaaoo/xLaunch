@@ -59,7 +59,7 @@ async def execute_worker(
 ) -> None:
     worker_request = WorkerRequest(
         prompt=request.prompt,
-        output_paths=request.output_paths,
+        output_files=request.output_files,
         schema=request.output_properties,
         mcp=request.mcp,
         attachments=list(inputs) if inputs else None,
@@ -94,7 +94,7 @@ async def execute_worker(
     pending_size = 0
     worker_done = False
     has_structured_output = False
-    remaining_files = set(request.output_paths or ())
+    remaining_files = set(request.output_files or ())
     output_bytes = 0
 
     async def read_output(name: str) -> AsyncGenerator[bytes, None]:
@@ -123,7 +123,7 @@ async def execute_worker(
                 path = OutputFile.model_validate(event.data).path
                 if path not in remaining_files:
                     raise ValueError("Unexpected or repeated output file.")
-                reference, size = await save_output(
+                size = await save_output(
                     system_id,
                     run_id,
                     path,
@@ -136,8 +136,7 @@ async def execute_worker(
                     event.type,
                     {
                         "path": path,
-                        "reference": reference,
-                        "url": f"/api/harness/output/{run_id}/{quote(reference)}",
+                        "url": f"/api/harness/output/{run_id}/{quote(path)}",
                     },
                 )
             elif event.type == "output.structured":

@@ -1,6 +1,5 @@
 """解析已经完成归属校验的系统文件下载。"""
 
-from pathlib import PurePosixPath
 from uuid import UUID
 from zipfile import is_zipfile
 
@@ -29,14 +28,14 @@ async def input_download(system_id: str, run_id: str, filename: str) -> FileResp
     )
 
 
-async def output_download(system_id: str, run_id: str, reference: str) -> FileResponse:
-    path = await find_output(system_id, run_id, reference)
+async def output_download(system_id: str, run_id: str, filename: str) -> FileResponse:
+    path = await find_output(system_id, run_id, filename)
     if path is None:
         raise HTTPException(status_code=404, detail="Output file not found")
     return FileResponse(
         path,
         media_type="application/octet-stream",
-        filename=PurePosixPath(reference).name,
+        filename=path.name,
         headers=DOWNLOAD_HEADERS,
     )
 

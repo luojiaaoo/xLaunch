@@ -76,7 +76,7 @@ export function buildCurlScript({ inputFiles, skillFile, payload }, { origin, ad
     ...ids,
     `$body | curl.exe -fsS -N "$base${harnessUrl}" -H $auth -H 'Content-Type: application/json' -H 'Accept: text/event-stream' --data-binary '@-'`,
   )
-  if (payload.output_paths?.length) {
+  if (payload.output_files?.length) {
     parts.push(
       '', '# 下载输出文件（每个 output.file 事件可执行一次）',
       '# $url = Read-Host "粘贴 output.file 事件中的 url"',
