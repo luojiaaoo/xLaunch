@@ -10,6 +10,8 @@ services:
     depends_on:
       opensandbox:
         condition: service_healthy
+      worker-init:
+        condition: service_completed_successfully
     volumes:
       - type: bind
         source: ./xlaunch/xlaunch.toml
@@ -25,6 +27,14 @@ services:
       interval: 3s
       timeout: 3s
       retries: 10
+
+  worker-init:
+    image: xlaunch-worker:local
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: docker/worker/Dockerfile
+    entrypoint: ["/bin/true"]
 
   opensandbox:
     image: docker.m.daocloud.io/opensandbox/server:release-1.3.0

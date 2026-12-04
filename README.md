@@ -33,11 +33,12 @@ Copy-Item docker/opensandbox/opensandbox.toml.example docker/opensandbox/opensan
 在仓库根目录运行以下 PowerShell 命令。需要支持 Linux 容器的 Docker 和 Docker Compose。
 
 ```powershell
-docker build -f docker/worker/Dockerfile -t xlaunch-worker:local .
 docker compose up -d --build --wait
 # 首次启动时运行一次，创建包代理仓库。
 docker compose run --rm nexus-init
 ```
+
+Compose 的 `worker-init` 构建 `xlaunch-worker:local` 并运行一次后退出。API 等待它成功退出，OpenSandbox 在收到运行请求时用该镜像创建沙箱。
 
 `[sandbox]` 配置 Worker 镜像、OpenSandbox 地址和协议。xLaunch 默认连接 `opensandbox:8090`，通过 OpenSandbox 转发 Worker 请求。已有配置中的 `[sandbox].use_server_proxy` 请删除。
 
