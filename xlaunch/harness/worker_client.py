@@ -26,7 +26,6 @@ from xlaunch.settings import ModelConfig
 from xlaunch.storage.run_files import MAX_OUTPUT_BYTES, save_output
 from xlaunch.storage.skills import SkillBundle
 
-RUN_TIMEOUT = timedelta(minutes=3)
 MAX_WORKER_EVENT = 8 * 1024 * 1024
 MAX_WORKER_STDERR = 16_384
 WORKER_DIR = "/opt/xlaunch"
@@ -157,7 +156,8 @@ async def execute_worker(
         ]
 
     # 本地超时留出少量余量，让远端先终止命令并返回退出状态。
-    with fail_after(RUN_TIMEOUT.total_seconds() + 5):
+    timeout = timedelta(minutes=request.timeout_minutes)
+    with fail_after(timeout.total_seconds() + 5):
         execution = await sandbox.commands.run(
             [
                 f"{WORKER_DIR}/.venv/bin/python",
@@ -168,7 +168,7 @@ async def execute_worker(
             ],
             opts=RunCommandOpts(
                 working_directory=WORKSPACE_DIR,
-                timeout=RUN_TIMEOUT,
+                timeout=timeout,
                 envs={**model.worker_env(), "PYTHONPATH": WORKER_DIR},
             ),
             handlers=ExecutionHandlers(

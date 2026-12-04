@@ -53,6 +53,13 @@ class HarnessInit(BaseModel):
 class HarnessRequest(RunRequest):
     """运行 Harness 所需的提示词、初始文件和依赖。"""
 
+    timeout_minutes: int = Field(
+        default=3,
+        ge=1,
+        le=60,
+        strict=True,
+        description="Maximum worker execution time in minutes.",
+    )
     init: HarnessInit | None = None
     skill_id: UUID | None = None
     run_id: RunId | None = None

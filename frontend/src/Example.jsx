@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Alert, Button, Card, Checkbox, Drawer, Form, Input, Modal, Select, Space, Tag, Typography, Upload } from 'antd'
+import { Alert, Button, Card, Checkbox, Drawer, Form, Input, InputNumber, Modal, Select, Space, Tag, Typography, Upload } from 'antd'
 import { CodeOutlined, DownloadOutlined, PlayCircleOutlined, UploadOutlined } from '@ant-design/icons'
 import { request } from './api'
 import { buildCurlScript, harnessUrl, inputUploadPath, signTestToken, skillUploadPath, testTokenPath } from './testRequests'
@@ -31,6 +31,7 @@ const skill = new File([
 
 const defaults = {
   user_id: 'leaderboard-demo',
+  timeout_minutes: 10,
   use_example_files: true,
   output_files: [leaderboardPath, summaryPath].join('\n'),
   prompt: '读取上传的任务附件并参考技能说明。调用 XSCT MCP 的 get_leaderboard 查询大模型榜单。'
@@ -116,6 +117,7 @@ function buildTestPlan(values, inputs, skills) {
     payload: {
       user_id: values.user_id.trim(),
       prompt: values.prompt,
+      timeout_minutes: values.timeout_minutes ?? undefined,
       output_files: outputFiles.length ? outputFiles : undefined,
       mcp: optionalJson(values.mcp, 'MCP JSON'),
       schema: optionalJson(values.schema, '输出字段定义'),
@@ -203,7 +205,7 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
 
   async function previewCurl() {
     try {
-      await form.validateFields(['user_id', 'prompt'])
+      await form.validateFields(['user_id', 'prompt', 'timeout_minutes'])
       const values = form.getFieldsValue()
       const plan = buildTestPlan(values, inputFiles, skillFiles)
       const adminSystemId = guest ? undefined : values.system_id
@@ -362,6 +364,11 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
         )}
         <Form.Item name="user_id" label="用户 ID" rules={[{ required: true, whitespace: true, max: 128 }]}>
           <Input />
+        </Form.Item>
+        <Form.Item name="timeout_minutes" label="超时时间（分钟）" extra="留空时使用接口默认的 3 分钟。" rules={[
+          { type: 'integer', min: 1, max: 60, message: '请输入 1–60 之间的整数分钟数。' },
+        ]}>
+          <InputNumber min={1} max={60} />
         </Form.Item>
         <Form.Item name="use_example_files" valuePropName="checked">
           <Checkbox>使用默认示例文件</Checkbox>
