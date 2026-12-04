@@ -104,6 +104,10 @@ function optionalJson(value, label) {
 
 function buildTestPlan(values, inputs, skills) {
   const outputFiles = lines(values.output_files)
+  const schema = optionalJson(values.schema, '输出字段定义')
+  if (!outputFiles.length && schema == null) {
+    throw new Error('请至少填写输出文件路径或输出字段定义。')
+  }
   const init = {}
   for (const { manager } of dependencyFields) {
     const packages = lines(values.init?.[manager])
@@ -121,7 +125,7 @@ function buildTestPlan(values, inputs, skills) {
       timeout_minutes: values.timeout_minutes ?? undefined,
       output_files: outputFiles.length ? outputFiles : undefined,
       mcp: optionalJson(values.mcp, 'MCP JSON'),
-      schema: optionalJson(values.schema, '输出字段定义'),
+      schema,
       init: managers.length ? init : undefined,
     },
   }

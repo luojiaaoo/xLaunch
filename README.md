@@ -53,7 +53,7 @@ Compose 将 `xlaunch/xlaunch.toml` 以只读方式挂载到 API 容器中。各 
 
 ```powershell
 $auth = "Authorization: Bearer $env:HARNESS_JWT"
-'{"user_id":"u-42","prompt":"Summarize this note in one sentence: The prototype is running in Docker."}' |
+'{"user_id":"u-42","prompt":"Summarize this note in one sentence: The prototype is running in Docker.","schema":{"summary":{"type":"string"}}}' |
   curl.exe -N http://127.0.0.1:8000/api/harness -H $auth -H "Content-Type: application/json" --data-binary "@-"
 ```
 
@@ -90,7 +90,7 @@ docker compose --profile setup run --rm nexus-init
 
 ## 请求和事件
 
-`prompt` 是必填文本。需要输入文件时，先通过附件接口上传，然后在运行请求中传入返回的 `run_id`。工作区提供目录列表、查找文件、内容搜索、读取、写入、局部替换和删除工具。每个请求有独立工作区，文件随沙箱销毁。
+`prompt` 是必填文本。`output_files` 和 `schema` 至少提供一个，两个都省略或为 `null` 时返回 HTTP 422。Agent 只获得请求所指定的输出工具。需要输入文件时，先通过附件接口上传，然后在运行请求中传入返回的 `run_id`。工作区提供目录列表、查找文件、内容搜索、读取、写入、局部替换和删除工具。每个请求有独立工作区，文件随沙箱销毁。
 
 ### 上传输入附件
 
@@ -98,7 +98,7 @@ docker compose --profile setup run --rm nexus-init
 
 ```powershell
 $upload = curl.exe -fsS -H $auth -F "files=@notes.txt" -F "files=@table.xlsx" http://127.0.0.1:8000/api/harness/input | ConvertFrom-Json
-@{ prompt = "用附件编写报告"; run_id = $upload.run_id; user_id = "u-42" } | ConvertTo-Json -Compress |
+@{ prompt = "用附件编写报告并保存到 report.md"; run_id = $upload.run_id; user_id = "u-42"; output_files = @("report.md") } | ConvertTo-Json -Compress |
   curl.exe -N http://127.0.0.1:8000/api/harness -H $auth -H "Content-Type: application/json" --data-binary "@-"
 ```
 
@@ -124,6 +124,7 @@ curl.exe -H $auth -F "file=@SKILL.md" http://127.0.0.1:8000/api/harness/skill
 ```json
 {
   "prompt": "使用 search 服务查找报告",
+  "schema": { "reports": { "type": "array", "items": { "type": "string" } } },
   "mcp": {
     "search": {
       "url": "https://tools.example.com/mcp",
@@ -142,6 +143,7 @@ Worker 从沙箱连接这些服务，并以 `mcp_<服务名>_` 为前缀向 Agen
 ```json
 {
   "prompt": "用 jq 提取 JSON {\"status\":\"ready\"} 中的 status 字段",
+  "schema": { "status": { "type": "string" } },
   "init": {
     "apt": ["jq"],
     "python": ["requests==2.32.5"],

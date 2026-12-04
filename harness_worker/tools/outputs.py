@@ -32,10 +32,10 @@ def output_file_tool(
     workspace: Path,
     emit: Callable[[WorkerEvent], None],
     *,
-    output_files: list[str] | None = None,
+    output_files: list[str],
 ) -> FunctionTool:
     root = workspace.resolve()
-    remaining = set(output_files or ())
+    remaining = set(output_files)
 
     @tool
     async def output_file(path: WorkspacePath) -> str:
@@ -53,41 +53,23 @@ def output_file_tool(
 
 
 def structured_output_tool(
-    schema: dict[str, JsonValue] | None,
+    schema: dict[str, JsonValue],
     emit: Callable[[WorkerEvent], None],
 ) -> FunctionTool:
-    validator = (
-        Draft202012Validator(schema, registry=Registry())
-        if schema is not None
-        else None
-    )
+    validator = Draft202012Validator(schema, registry=Registry())
 
-    async def output_structured_data(**arguments: JsonValue) -> str:
-        data = arguments if schema is not None else arguments["data"]
+    async def output_structured_data(**data: JsonValue) -> str:
         dumps(data, allow_nan=False)
-        if validator is not None:
-            try:
-                validator.validate(data)
-            except (ValidationError, Unresolvable) as exc:
-                return f"Error: Output does not match the JSON Schema: {exc}"
+        try:
+            validator.validate(data)
+        except (ValidationError, Unresolvable) as exc:
+            return f"Error: Output does not match the JSON Schema: {exc}"
         emit(WorkerEvent(type="output.structured", data={"data": data}))
         return "Accepted the structured output."
 
-    if schema is not None:
-        return StrictOutputTool(
-            name="output_structured_data",
-            description="Submit the structured result as a JSON object.",
-            func=output_structured_data,
-            input_model=schema,
-        )
-    return FunctionTool(
+    return StrictOutputTool(
         name="output_structured_data",
-        description="Submit the structured result as native JSON in the data parameter.",
+        description="Submit the structured result as a JSON object.",
         func=output_structured_data,
-        input_model={
-            "type": "object",
-            "properties": {"data": {}},
-            "required": ["data"],
-            "additionalProperties": False,
-        },
+        input_model=schema,
     )

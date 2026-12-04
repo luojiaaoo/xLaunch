@@ -11,6 +11,7 @@ from agent_framework import (
     Content,
     FileSystemAgentFileStore,
     FunctionInvocationContext,
+    FunctionTool,
     Message,
     MiddlewareTermination,
     SkillsProvider,
@@ -97,7 +98,33 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         )
     pending_outputs: dict[str, str] = {}
     remaining_files = set(request.output_files or ())
+
+    def emit_file_output(event: WorkerEvent) -> None:
+        if event.type != "output.file":
+            raise ValueError(f"Expected output.file event, got {event.type}.")
+        remaining_files.remove(OutputFile.model_validate(event.data).path)
+        emit(event)
+        if remaining_files:
+            paths = dumps(sorted(remaining_files), ensure_ascii=False)
+            pending_outputs["output.file"] = (
+                f"Submit the remaining output files: {paths}"
+            )
+            return
+        pending_outputs.pop("output.file", None)
+
+    def emit_structured_output(event: WorkerEvent) -> None:
+        if event.type != "output.structured":
+            raise ValueError(f"Expected output.structured event, got {event.type}.")
+        emit(event)
+        pending_outputs.pop("output.structured", None)
+
+    output_tools: list[FunctionTool] = []
     if request.output_files is not None:
+        output_tools.append(
+            output_file_tool(
+                SyncPath(workspace), emit_file_output, output_files=request.output_files
+            )
+        )
         paths = dumps(request.output_files, ensure_ascii=False)
         pending_outputs["output.file"] = f"Submit the requested output files: {paths}"
         prompt += (
@@ -105,12 +132,11 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             "workspace-relative paths. Submit each file once after writing its final contents. "
             "If the tool reports an error, check the file and retry.\n" + paths
         )
-    else:
-        prompt += (
-            "\n\nThe user has not requested output files. Do not call output_file."
-        )
     output_schema = request.output_schema
     if output_schema is not None:
+        output_tools.append(
+            structured_output_tool(output_schema, emit_structured_output)
+        )
         pending_outputs["output.structured"] = "Submit valid structured output."
         prompt += (
             "\n\nAfter completing the task and submitting any requested files, call "
@@ -119,31 +145,10 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             + dumps(output_schema, ensure_ascii=False)
         )
 
-    block_type: Literal["reasoning", "content"] | None = None
-    block_parts: list[str] = []
-
-    def emit_output(event: WorkerEvent) -> None:
-        emit(event)
-        if event.type == "output.file":
-            remaining_files.remove(OutputFile.model_validate(event.data).path)
-            if remaining_files:
-                paths = dumps(sorted(remaining_files), ensure_ascii=False)
-                pending_outputs[event.type] = (
-                    f"Submit the remaining output files: {paths}"
-                )
-                return
-        pending_outputs.pop(event.type, None)
-
-    output_file = output_file_tool(
-        SyncPath(workspace),
-        emit_output,
-        output_files=request.output_files,
-    )
-    structured_output = structured_output_tool(output_schema, emit_output)
     shell = shell_tool(SyncPath(workspace))
     todos = TodoProvider()
     control = RunControl()
-    private_tools = {output_file.name, structured_output.name, control.give_up.name}
+    private_tools = {tool.name for tool in [*output_tools, control.give_up]}
     skills_provider = None
     skill_instructions = ""
     if await Path(SKILLS_DIR).is_dir():
@@ -157,6 +162,9 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             f"\n\nSkill files are under {SKILLS_DIR}/<skill-name>. "
             "Use run_shell with absolute paths to access skill files outside the workspace."
         )
+
+    block_type: Literal["reasoning", "content"] | None = None
+    block_parts: list[str] = []
 
     def flush_model_block() -> None:
         nonlocal block_type
@@ -230,11 +238,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             agent_instructions=(
                 "Complete the user's task. Use the workspace tools to inspect and edit "
                 "files and run_shell to execute Bash commands. Workspace paths are relative. "
-                "\n\nDeliver all user-facing results through the output tools. Submit each "
-                "requested file with output_file and submit structured results with "
-                "output_structured_data. Follow the requested file paths and JSON Schema "
-                "when provided. If neither is provided and the user needs a result, submit "
-                "it through output_structured_data using its data argument. "
+                "\n\nSubmit the requested deliverables through the available output tools. "
                 "After submitting the deliverables, use the final reply only for a concise "
                 "Markdown numbered list of the steps you took, in order. Keep deliverable "
                 "contents in the tool outputs. Refer to files by their workspace-relative paths. "
@@ -262,7 +266,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             disable_mode=True,
             disable_file_memory=True,
             disable_web_search=True,
-            tools=[output_file, structured_output, control.give_up, shell, *mcp_tools],
+            tools=[*output_tools, control.give_up, shell, *mcp_tools],
             middleware=[stream_tool_invocation],
         )
         session = agent.create_session()

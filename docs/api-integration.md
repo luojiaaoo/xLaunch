@@ -36,12 +36,12 @@ token = jwt.encode(
 $base = 'http://127.0.0.1:8000'
 $auth = "Authorization: Bearer $env:HARNESS_JWT"
 
-@{ prompt = 'Summarize this note in one sentence: The project passed acceptance.'; user_id = 'u-42' } |
-  ConvertTo-Json -Compress |
+@{ prompt = 'Summarize this note in one sentence: The project passed acceptance.'; user_id = 'u-42'; schema = @{ summary = @{ type = 'string' } } } |
+  ConvertTo-Json -Depth 4 -Compress |
   curl.exe -sS -N "$base/api/harness" -H $auth -H 'Content-Type: application/json' -H 'Accept: text/event-stream' --data-binary '@-'
 ```
 
-`POST /api/harness` 接收 JSON。`prompt` 是唯一必填字段，可选字段可以省略。接口拒绝未定义的字段。
+`POST /api/harness` 接收 JSON。必填 `prompt`，并至少提供 `output_files` 或 `schema` 中的一项。两项均省略或为 `null` 时返回 HTTP 422。Agent 只获得对应的输出工具。接口拒绝未定义的字段。
 
 | 字段 | 格式与用途 |
 | --- | --- |
@@ -108,6 +108,7 @@ curl.exe -fsS "$base/api/harness/skill" -H $auth -F 'file=@report-style.zip'
 ```json
 {
   "prompt": "使用 catalog 服务查询报告目录，并列出最新的三个条目。",
+  "schema": { "entries": { "type": "array", "items": { "type": "string" } } },
   "mcp": {
     "catalog": {
       "url": "https://tools.example.com/mcp",

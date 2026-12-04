@@ -1,7 +1,7 @@
 """服务端与沙箱 Worker 共用的请求、事件和路径。"""
 
 from json import dumps
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
@@ -14,6 +14,7 @@ from pydantic import (
     JsonValue,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 
 RUNTIME_DIR = "/runtime"
@@ -132,7 +133,18 @@ def strict_output_schema(schema: dict[str, JsonValue]) -> dict[str, JsonValue]:
 class RunRequest(BaseModel):
     """HTTP 请求和沙箱请求共享的运行参数。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "anyOf": [
+                {
+                    "required": ["output_files"],
+                    "properties": {"output_files": {"type": "array"}},
+                },
+                {"required": ["schema"], "properties": {"schema": {"type": "object"}}},
+            ]
+        },
+    )
 
     prompt: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16_000)
@@ -180,6 +192,12 @@ class RunRequest(BaseModel):
         if paths is not None and len(set(paths)) != len(paths):
             raise ValueError("Output paths must not contain duplicates.")
         return paths
+
+    @model_validator(mode="after")
+    def require_output(self) -> Self:
+        if self.output_files is None and self.output_properties is None:
+            raise ValueError("Provide at least one of output_files or schema.")
+        return self
 
 
 class WorkerRequest(RunRequest):
