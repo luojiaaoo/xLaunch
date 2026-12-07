@@ -6,7 +6,7 @@ services:
       context: .
       dockerfile: docker/api/Dockerfile
     ports:
-      - "8000:8000"
+      - "${XLAUNCH_API_PORT:-8224}:8000"
     depends_on:
       opensandbox:
         condition: service_healthy
@@ -51,7 +51,7 @@ services:
   nexus:
     image: docker.m.daocloud.io/sonatype/nexus3:3.98.3
     ports:
-      - "8081:8081"
+      - "${XLAUNCH_NEXUS_PORT:-8223}:8081"
     volumes:
       - ./data/nexus-data:/nexus-data
     healthcheck:

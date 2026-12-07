@@ -27,11 +27,13 @@ Copy-Item docker/nexus/init.toml.example docker/nexus/init.toml
 
 编辑 `xlaunch/xlaunch.toml`，填写 `[model].id` 和 `[model].api_key`。使用兼容 OpenAI Chat Completions 的模型服务时，将 `[model].base_url` 改为该服务的 API 地址。模型需支持工具调用，且 API 地址需能从沙箱容器访问。
 
-填写 `[admin].username`、`[admin].password` 和 `[admin].jwt_secret`。所有 API worker 使用同一份管理员签名密钥，可以用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成。容器启动后访问 `http://127.0.0.1:8000/`，登录后在「系统管理」中添加系统，填写系统名称、系统 ID 和至少 32 个字符的独立随机 JWT 密钥。系统列表默认以星号遮住密钥，可点击查看或复制。
+填写 `[admin].username`、`[admin].password` 和 `[admin].jwt_secret`。所有 API worker 使用同一份管理员签名密钥，可以用 `python -c "import secrets; print(secrets.token_hex(32))"` 生成。容器启动后访问 `http://127.0.0.1:8224/`，登录后在「系统管理」中添加系统，填写系统名称、系统 ID 和至少 32 个字符的独立随机 JWT 密钥。系统列表默认以星号遮住密钥，可点击查看或复制。
 
 为 OpenSandbox 生成一个独立的随机 API Key，并同时填入 `xlaunch/xlaunch.toml` 的 `[sandbox].api_key` 与 `docker/opensandbox/opensandbox.toml` 的 `[server].api_key`。已有 Harness 配置需将 `api_key_env` 换成 `[model]` 下的 `api_key`，并将 `[sandbox].domain` 改为 `opensandbox:8090`。
 
 在 `docker/nexus/init.toml` 中填写 `[admin].password`，并按需编辑 `[pypi]` 和 `[npm]` 中的代理仓库。Compose 将此文件只读挂载给 `nexus-init`。
+
+如需自定义宿主机端口，在仓库根目录运行 `Copy-Item .env.example .env`，再编辑 `.env` 中的 `XLAUNCH_API_PORT`（xLaunch API 和管理台）与 `XLAUNCH_NEXUS_PORT`（Nexus 管理界面）。文档中的本机访问示例使用默认端口，自定义后请替换为对应端口。
 
 在仓库根目录运行以下 PowerShell 命令。需要支持 Linux 容器的 Docker 和 Docker Compose。
 
@@ -54,7 +56,7 @@ Compose 将 `xlaunch/xlaunch.toml` 以只读方式挂载到 API 容器中。各 
 ```powershell
 $auth = "Authorization: Bearer $env:HARNESS_JWT"
 '{"user_id":"u-42","prompt":"Summarize this note in one sentence: The prototype is running in Docker.","schema_properties":{"summary":{"type":"string"}}}' |
-  curl.exe -N http://127.0.0.1:8000/api/harness -H $auth -H "Content-Type: application/json" --data-binary "@-"
+  curl.exe -N http://127.0.0.1:8224/api/harness -H $auth -H "Content-Type: application/json" --data-binary "@-"
 ```
 
 请求体中的 `user_id` 用于调用跟踪和历史筛选，接受最多 128 个字符的字符串，可省略。管理台支持同时按系统、用户 ID 和运行状态筛选。每次进入运行的调用有独立历史记录，复用同一个上传 `run_id` 时也会生成新记录。详情包含请求参数、技能包、MCP JSON、输入文件、输出文件、结构化结果和最后的 `content` 块。管理台下载使用登录后发放的 JWT Cookie。
@@ -86,7 +88,7 @@ docker compose --profile setup run --rm nexus-init
 
 `--profile setup` 启用初始化 profile，`run --rm nexus-init` 只启动初始化任务及其依赖 Nexus。Compose 等待 Nexus 健康检查通过后执行初始化，任务退出后自动删除初始化容器，Nexus 继续在后台运行。修改仓库配置后，重新运行同一条命令即可应用。
 
-首次下载前，使用 `admin` 和 `init.toml` 中的密码登录本机管理界面 `http://127.0.0.1:8081`，完成社区版许可向导。后续改密请在 Nexus 管理界面操作，再同步 `init.toml`。
+首次下载前，使用 `admin` 和 `init.toml` 中的密码登录本机管理界面 `http://127.0.0.1:8223`，完成社区版许可向导。后续改密请在 Nexus 管理界面操作，再同步 `init.toml`。
 
 ## 请求和事件
 
@@ -97,9 +99,9 @@ docker compose --profile setup run --rm nexus-init
 调用 `POST /api/harness/input`，用 `multipart/form-data` 的多个 `files` 字段上传文件。单次最多上传 128 个文件，总大小最多 32 MiB。上传成功返回 HTTP 201 和 `{"run_id":"<run_id>"}`。附件原样保存在 `data/archives/<system_id>/<run_id>/input/`，可用同系统 JWT 请求 `GET /api/harness/input/<run_id>/<filename>` 下载。
 
 ```powershell
-$upload = curl.exe -fsS -H $auth -F "files=@notes.txt" -F "files=@table.xlsx" http://127.0.0.1:8000/api/harness/input | ConvertFrom-Json
+$upload = curl.exe -fsS -H $auth -F "files=@notes.txt" -F "files=@table.xlsx" http://127.0.0.1:8224/api/harness/input | ConvertFrom-Json
 @{ prompt = "用附件编写报告并保存到 report.md"; run_id = $upload.run_id; user_id = "u-42"; output_files = @("report.md") } | ConvertTo-Json -Compress |
-  curl.exe -N http://127.0.0.1:8000/api/harness -H $auth -H "Content-Type: application/json" --data-binary "@-"
+  curl.exe -N http://127.0.0.1:8224/api/harness -H $auth -H "Content-Type: application/json" --data-binary "@-"
 ```
 
 在 Harness 请求中传入该 `run_id` 后，SSE 沿用同一个 ID。每次运行将附件传入新沙箱的 `/runtime/workspace`，并在提示词中列出附件路径。找不到对应输入目录时返回 HTTP 404。
@@ -109,8 +111,8 @@ $upload = curl.exe -fsS -H $auth -F "files=@notes.txt" -F "files=@table.xlsx" ht
 调用 `POST /api/harness/skill`，用 `multipart/form-data` 的 `file` 字段上传一个 ZIP 或单个 `SKILL.md`。ZIP 必须至少包含一个 `SKILL.md`，可以放在 ZIP 根目录或技能子目录里。主定义文件名区分大小写，必须写成 `SKILL.md`。参考资料和脚本放在同一个技能目录内，注入时保留相对路径。
 
 ```powershell
-curl.exe -H $auth -F "file=@report-style.zip" http://127.0.0.1:8000/api/harness/skill
-curl.exe -H $auth -F "file=@SKILL.md" http://127.0.0.1:8000/api/harness/skill
+curl.exe -H $auth -F "file=@report-style.zip" http://127.0.0.1:8224/api/harness/skill
+curl.exe -H $auth -F "file=@SKILL.md" http://127.0.0.1:8224/api/harness/skill
 ```
 
 每个 `SKILL.md` 都必须是 UTF-8，且以 `---` 包围的 YAML 头开头。`name` 和 `description` 都必填。`name` 使用小写字母、数字和连字符，最多 64 个字符。`description` 最多 1,024 个字符。服务以 `name` 作为注入时的技能目录名。ZIP 最多包含 128 个文件，上传大小和解压总大小上限均为 32 MiB，单个 `SKILL.md` 最大 128 KiB。
@@ -196,4 +198,4 @@ API 通过 OpenSandbox 读取每份文件的原始内容，并按工作区相对
 
 思考或正文块结束就发送，工具调用开始和结束时也各自立即发送事件。模型返回可读思考时才会发送 `reasoning`。客户端可按 `call_id` 关联同一次工具调用，在收到 `run.completed` 或 `run.error` 后结束处理。事件流在终态事件之前关闭时，客户端应将本次运行视为中断。API 内部异常详情在服务端日志中按 `run_id` 查询。浏览器可用 `fetch` 发送 POST 并读取响应流。
 
-xLaunch API 的 `8000` 和 Nexus 管理界面的 `8081` 发布到宿主机。OpenSandbox 的 `8090` 仅在 `xlaunch` Docker 网络内使用。运行 `docker compose down` 可停止这些服务。
+xLaunch API 和 Nexus 管理界面默认发布到宿主机的 `8224` 和 `8223` 端口。OpenSandbox 的 `8090` 仅在 `xlaunch` Docker 网络内使用。运行 `docker compose down` 可停止这些服务。

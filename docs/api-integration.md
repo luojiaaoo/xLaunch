@@ -4,7 +4,7 @@
 
 ## 1. 准备服务地址和系统令牌
 
-本地 Docker Compose 默认地址为 `http://127.0.0.1:8000`。部署方式参见 [README](../README.md)。服务启动后可以访问 `/docs` 查看交互式接口文档，或读取 `/openapi.json` 获取接口定义。
+本地 Docker Compose 默认地址为 `http://127.0.0.1:8224`。部署方式参见 [README](../README.md)。服务启动后可以访问 `/docs` 查看交互式接口文档，或读取 `/openapi.json` 获取接口定义。
 
 1. 由管理员在「系统管理」注册业务系统，取得 `system_id` 和该系统独立的 JWT 签名密钥。
 2. 在业务后端用该密钥签发 `HS256` JWT。`iss` 填注册的 `system_id`，`exp` 填 UTC Unix 秒时间戳。以下示例使用 15 分钟有效期。
@@ -33,7 +33,7 @@ token = jwt.encode(
 在 PowerShell 中，将已签发的系统 JWT 设为环境变量 `HARNESS_JWT`，再执行以下命令。`-N` 让 `curl.exe` 即时显示事件流。
 
 ```powershell
-$base = 'http://127.0.0.1:8000'
+$base = 'http://127.0.0.1:8224'
 $auth = "Authorization: Bearer $env:HARNESS_JWT"
 
 @{ prompt = 'Summarize this note in one sentence: The project passed acceptance.'; user_id = 'u-42'; schema_properties = @{ summary = @{ type = 'string' } } } |
