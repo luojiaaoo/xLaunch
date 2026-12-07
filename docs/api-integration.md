@@ -28,6 +28,43 @@ token = jwt.encode(
 )
 ```
 
+### 浏览器跨域接入
+
+xLaunch 的 CORS 配置允许任意来源、HTTP 方法及请求头，并向浏览器公开响应头。跨域请求用 `credentials: "omit"` 和业务后端签发的短期系统 JWT。下面的函数接收 API 地址和令牌，返回供 SSE 解析器读取的响应流。
+
+```javascript
+async function startHarness(apiBase, token) {
+  const response = await fetch(new URL("/api/harness", apiBase), {
+    method: "POST",
+    credentials: "omit",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
+    body: JSON.stringify({
+      prompt: "用一句话概括项目状态",
+      schema_properties: { summary: { type: "string" } },
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} ${await response.text()}`);
+  }
+  return response.body;
+}
+```
+
+浏览器会先为带 `Authorization` 的跨域请求发送 `OPTIONS` 预检。可以用下面的 PowerShell 命令检查部署是否放行预检。
+
+```powershell
+curl.exe -i -X OPTIONS 'http://127.0.0.1:8224/api/harness' `
+  -H 'Origin: http://localhost:5173' `
+  -H 'Access-Control-Request-Method: POST' `
+  -H 'Access-Control-Request-Headers: authorization,content-type'
+```
+
+预检应返回 HTTP 200，`Access-Control-Allow-Origin` 为 `*`，`Access-Control-Allow-Methods` 包含 `POST`，`Access-Control-Allow-Headers` 包含所请求的两个头。正式请求仍需要有效 JWT。 [FastAPI CORS 文档](https://fastapi.tiangolo.com/tutorial/cors/)
+
 ## 2. 发起一次运行
 
 在 PowerShell 中，将已签发的系统 JWT 设为环境变量 `HARNESS_JWT`，再执行以下命令。`-N` 让 `curl.exe` 即时显示事件流。
@@ -137,7 +174,7 @@ data: {"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 
 ```
 
-先按 SSE 帧切分，再将外层 `data:` 内容解析为 JSON。`output.structured` 中的内层 `data` 是 JSON 字符串，需要再解析一次。网络分块可能切在 UTF-8 字符或 SSE 帧中间，使用增量解码并缓存未读完的帧，忽略以 `:` 开头的保活注释。独立部署的跨域前端可通过业务后端或同源代理转发，流式路由应关闭代理缓冲。浏览器可用 `fetch` 发送 POST 并读取 `response.body`。 [前端调用示例](../frontend/src/Example.jsx)
+先按 SSE 帧切分，再将外层 `data:` 内容解析为 JSON。`output.structured` 中的内层 `data` 是 JSON 字符串，需要再解析一次。网络分块可能切在 UTF-8 字符或 SSE 帧中间，使用增量解码并缓存未读完的帧，忽略以 `:` 开头的保活注释。浏览器可用 `fetch` 发送 POST 并读取 `response.body`。经代理转发时，应关闭流式路由的代理缓冲。 [前端调用示例](../frontend/src/Example.jsx)
 
 每条业务事件的 JSON 都带 `run_id`。
 

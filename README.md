@@ -94,6 +94,10 @@ docker compose --profile setup run --rm nexus-init
 
 `prompt` 是必填文本。`output_files` 和 `schema_properties` 至少提供一个，两个都省略或为 `null` 时返回 HTTP 422。Agent 只获得请求所指定的输出工具。需要输入文件时，先通过附件接口上传，然后在运行请求中传入返回的 `run_id`。工作区提供目录列表、查找文件、内容搜索、读取、写入、局部替换和删除工具。每个请求有独立工作区，文件随沙箱销毁。
 
+### 浏览器跨域接入
+
+API 已启用 CORS。允许来源、HTTP 方法、请求头和向浏览器公开的响应头均配置为 `*`，浏览器的 `OPTIONS` 预检由中间件处理。跨域调用时，前端用 `Authorization: Bearer <JWT>` 发送短期系统令牌，并设置 `credentials: "omit"`。管理台的 Cookie 会话通过同源访问使用。签名密钥由业务后端保管。 [浏览器调用与预检示例](docs/api-integration.md#浏览器跨域接入)
+
 ### 上传输入附件
 
 调用 `POST /api/harness/input`，用 `multipart/form-data` 的多个 `files` 字段上传文件。单次最多上传 128 个文件，总大小最多 32 MiB。上传成功返回 HTTP 201 和 `{"run_id":"<run_id>"}`。附件原样保存在 `data/archives/<system_id>/<run_id>/input/`，可用同系统 JWT 请求 `GET /api/harness/input/<run_id>/<filename>` 下载。

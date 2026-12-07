@@ -6,6 +6,7 @@ from pathlib import Path
 
 from asyncer import asyncify
 from fastapi import APIRouter, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from xlaunch.api.admin import router as admin_router
 from xlaunch.api.harness import router as harness_router
@@ -31,6 +32,14 @@ api_router.include_router(harness_router)
 api_router.include_router(admin_router)
 
 app = FastAPI(title="xLaunch Harness", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["*"],
+    allow_credentials=False,
+)
 app.include_router(api_router)
 
 frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
