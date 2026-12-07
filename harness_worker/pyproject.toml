@@ -17,7 +17,17 @@ dependencies = [
     "tenacity>=9.1.4,<10",
 ]
 
+[tool.uv.sources]
+agent-framework-core = { index = "aliyun" }
+agent-framework-openai = { index = "aliyun" }
+agent-framework-tools = { index = "aliyun" }
+
 [[tool.uv.index]]
 name = "tuna"
 url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"
-explicit = true
+ignore-error-codes = [403]
+
+[[tool.uv.index]]
+name = "aliyun"
+url = "https://mirrors.aliyun.com/pypi/simple"
+default = true
