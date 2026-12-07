@@ -367,11 +367,6 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
   return (
     <div className="example-grid">
       <Form name="harness-test" form={form} layout="vertical" initialValues={defaults} disabled={running} onFinish={run}>
-        <Form.Item>
-          <Button href={apiGuideUrl} download="api-integration.md" icon={<DownloadOutlined />} disabled={false}>
-            下载接口接入指南
-          </Button>
-        </Form.Item>
         {guest ? <>
           <Form.Item name="system_id" label="系统 ID" rules={[
             { required: true, message: '请输入已注册的系统 ID。' },
@@ -441,7 +436,11 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
               loading={running} disabled={running || (!guest && !systemOptions.length)}>运行测试</Button>
             {running && <Button disabled={false} onClick={() => active.current?.abort()}>取消运行</Button>}
           </Space>
-          <Button type="link" size="small" disabled={false} onClick={previewCurl}>查看命令</Button>
+          <Space wrap>
+            <Button type="link" size="small" disabled={false} onClick={previewCurl}>查看命令</Button>
+            <Button type="link" size="small" disabled={false} href={apiGuideUrl}
+              download="api-integration.md" icon={<DownloadOutlined />}>下载接口接入指南</Button>
+          </Space>
         </div>
       </Form>
       <Card size="small" title="测试结果" extra={
