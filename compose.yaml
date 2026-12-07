@@ -11,7 +11,7 @@ services:
       opensandbox:
         condition: service_healthy
       worker-init:
-        condition: service_started
+        condition: service_completed_successfully
     volumes:
       - type: bind
         source: ./xlaunch/xlaunch.toml
@@ -61,14 +61,14 @@ services:
       start_period: 30s
       retries: 36
 
-  # Build the image on Compose up. OpenSandbox starts the Worker containers.
+  # Build the image and exit. OpenSandbox starts the Worker containers.
   worker-init:
     image: xlaunch-worker:local
     pull_policy: build
     build:
       context: .
       dockerfile: docker/worker/Dockerfile
-    scale: 0
+    entrypoint: ["/bin/true"]
 
   # Apply repository settings during initial setup or on demand.
   nexus-init:
