@@ -4,6 +4,7 @@ import { CopyOutlined, DownloadOutlined, PlayCircleOutlined, UploadOutlined } fr
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
 import 'highlight.js/styles/github.css'
+import apiGuideUrl from '../../docs/api-integration.md?url&no-inline'
 import { request } from './api'
 import { copyText } from './clipboard'
 import { buildCurlScript, harnessUrl, inputUploadPath, signTestToken, skillUploadPath, testTokenPath } from './testRequests'
@@ -366,6 +367,11 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
   return (
     <div className="example-grid">
       <Form name="harness-test" form={form} layout="vertical" initialValues={defaults} disabled={running} onFinish={run}>
+        <Form.Item>
+          <Button href={apiGuideUrl} download="api-integration.md" icon={<DownloadOutlined />} disabled={false}>
+            下载接口接入指南
+          </Button>
+        </Form.Item>
         {guest ? <>
           <Form.Item name="system_id" label="系统 ID" rules={[
             { required: true, message: '请输入已注册的系统 ID。' },

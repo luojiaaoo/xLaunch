@@ -9,5 +9,6 @@
 !frontend/index.html
 !frontend/vite.config.js
 !frontend/src/**
+!docs/api-integration.md
 **/.venv
 **/xlaunch.toml
