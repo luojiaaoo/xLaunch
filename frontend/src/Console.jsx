@@ -24,6 +24,17 @@ const dateFormat = new Intl.DateTimeFormat('zh-CN', {
 })
 const emptyPage = { items: [], total: 0 }
 
+function formatDuration(duration) {
+  if (duration == null) return '—'
+  if (duration < 1) return '<1 秒'
+  const seconds = Math.floor(duration)
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  if (hours) return `${hours} 小时 ${minutes} 分 ${seconds % 60} 秒`
+  if (minutes) return `${minutes} 分 ${seconds % 60} 秒`
+  return `${seconds} 秒`
+}
+
 function StatusTag({ status }) {
   const { label, color } = statuses[status]
   return <Tag color={color}>{label}</Tag>
@@ -171,7 +182,19 @@ function FileLinks({ id, type, files }) {
 }
 
 function RunEventEntry({ entry }) {
+  const { message } = App.useApp()
   const [open, setOpen] = useState(false)
+  const json = open ? JSON.stringify(entry.data, null, 2) : null
+
+  async function copyJson() {
+    try {
+      await copyText(json)
+      message.success('JSON 已复制')
+    } catch (err) {
+      message.error(err.message)
+    }
+  }
+
   return (
     <details className="run-event" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
@@ -180,7 +203,14 @@ function RunEventEntry({ entry }) {
           {dateFormat.format(new Date(entry.created_at))}
         </time>
       </summary>
-      {open && <pre>{JSON.stringify(entry.data, null, 2)}</pre>}
+      {open && (
+        <>
+          <div className="run-event-actions">
+            <Button type="text" size="small" icon={<CopyOutlined />} onClick={copyJson}>复制 JSON</Button>
+          </div>
+          <pre>{json}</pre>
+        </>
+      )}
     </details>
   )
 }
@@ -348,6 +378,7 @@ export function Console() {
     { title: 'Run ID', dataIndex: 'run_id', render: (id) => <code>{id}</code>, width: 310, ellipsis: true },
     { title: '用户 ID', dataIndex: 'user_id', render: (id) => id ?? '—', width: 150, ellipsis: true },
     { title: '调用时间', dataIndex: 'created_at', render: (date) => dateFormat.format(new Date(date)), width: 180 },
+    { title: '持续时间', dataIndex: 'duration_seconds', render: formatDuration, width: 130 },
     { title: '运行状态', dataIndex: 'status', render: (status) => <StatusTag status={status} />, width: 100 },
     { title: '操作', key: 'details', width: 75, render: (_, row) => (
       <Button type="link" size="small" onClick={() => setRecordId(row.id)}>详情</Button>
@@ -397,7 +428,7 @@ export function Console() {
                       <Button icon={<ReloadOutlined />} onClick={refresh}>刷新</Button>
                     </Space>
                   </Form>
-                  <Table rowKey="id" columns={runColumns} dataSource={runs.items} loading={loading} scroll={{ x: 985 }}
+                  <Table rowKey="id" columns={runColumns} dataSource={runs.items} loading={loading} scroll={{ x: 1115 }}
                     pagination={{
                       current: page.page, pageSize: page.page_size, total: runs.total,
                       showSizeChanger: true, showTotal: (total) => `共 ${total} 条调用`,

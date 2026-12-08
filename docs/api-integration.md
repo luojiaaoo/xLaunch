@@ -229,8 +229,8 @@ HTTP 200 表示流已建立。收到 `run.completed` 后再确认整次运行成
 | `GET /api/admin/systems`、`POST /api/admin/systems` | 列出、注册系统。注册请求包含 `system_id`、`name` 和至少 32 字符的 `jwt_secret`，成功返回 HTTP 201。 |
 | `GET /api/admin/systems/{system_id}/secret` | 获取该系统签名密钥。 |
 | `POST /api/admin/systems/{system_id}/test-token` | 获取有效期 1 小时的系统测试令牌，返回 `{"token":"…"}`。 |
-| `GET /api/admin/runs` | 查询调用历史，支持 `system_id`、`user_id`、`status`、`page` 和 `page_size`。页码从 1 开始，页大小默认 20、最大 100，返回 `items` 和 `total`。 |
-| `GET /api/admin/runs/{record_id}` | 查询某次运行的详细记录。 |
+| `GET /api/admin/runs` | 查询调用历史，支持 `system_id`、`user_id`、`status`、`page` 和 `page_size`。页码从 1 开始，页大小默认 20、最大 100，返回 `items` 和 `total`。已结束的调用以最后一条事件计算 `duration_seconds`，单位为秒。运行中或没有事件时为 `null`。 |
+| `GET /api/admin/runs/{record_id}` | 查询某次运行的详细记录，包含与列表口径一致的 `duration_seconds`。 |
 | `GET /api/admin/runs/{record_id}/input/{filename}` | 下载记录中的附件。 |
 | `GET /api/admin/runs/{record_id}/output/{path}` | 使用运行记录 `output_files` 中的路径下载对应文件。 |
 | `GET /api/admin/runs/{record_id}/skill` | 下载记录关联的技能。 |

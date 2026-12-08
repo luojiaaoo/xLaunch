@@ -8,10 +8,9 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, field_validator
-from sqlalchemy import func
+from sqlalchemy import ColumnElement, func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import load_only
-from sqlmodel import select
+from sqlmodel import col, select
 
 from xlaunch.api.auth import (
     ADMIN_COOKIE,
@@ -82,6 +81,7 @@ class RunSummary(BaseModel):
     created_at: datetime
     status: RunStatus
     error: str | None
+    duration_seconds: float | None
 
     @field_validator("created_at")
     @classmethod
@@ -206,6 +206,23 @@ def system_test_token(system: RegisteredSystemDep) -> SystemTestToken:
     return SystemTestToken(token=token)
 
 
+def run_duration_seconds() -> ColumnElement[float | None]:
+    last_event_at = (
+        select(RunEvent.created_at)
+        .where(
+            RunEvent.record_id == RunRecord.id,
+            RunRecord.status != "running",
+        )
+        .order_by(col(RunEvent.id).desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    duration = (
+        func.julianday(last_event_at) - func.julianday(RunRecord.created_at)
+    ) * 86_400
+    return func.max(0, func.round(duration, 3)).label("duration_seconds")
+
+
 @protected.get("/runs")
 def list_runs(
     session: SessionDep,
@@ -226,17 +243,15 @@ def list_runs(
         select(func.count()).select_from(RunRecord).where(*filters)
     ).one()
     records = session.exec(
-        select(RunRecord)
-        .options(
-            load_only(
-                RunRecord.id,
-                RunRecord.system_id,
-                RunRecord.run_id,
-                RunRecord.user_id,
-                RunRecord.created_at,
-                RunRecord.status,
-                RunRecord.error,
-            )
+        select(
+            RunRecord.id,
+            RunRecord.system_id,
+            RunRecord.run_id,
+            RunRecord.user_id,
+            RunRecord.created_at,
+            RunRecord.status,
+            RunRecord.error,
+            run_duration_seconds(),
         )
         .where(*filters)
         .order_by(RunRecord.created_at.desc(), RunRecord.id.desc())
@@ -249,8 +264,16 @@ def list_runs(
 
 
 @protected.get("/runs/{record_id}")
-def run_detail(record: RecordDep) -> RunDetail:
-    return RunDetail.model_validate(record)
+def run_detail(record_id: RecordId, session: SessionDep) -> RunDetail:
+    result = session.exec(
+        select(RunRecord, run_duration_seconds()).where(RunRecord.id == record_id)
+    ).one_or_none()
+    if result is None:
+        raise HTTPException(status_code=404, detail="Run record not found")
+    record, duration_seconds = result
+    return RunDetail.model_validate(
+        {**record.model_dump(), "duration_seconds": duration_seconds}
+    )
 
 
 @protected.get("/runs/{record_id}/events")
