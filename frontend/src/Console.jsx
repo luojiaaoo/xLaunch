@@ -170,6 +170,43 @@ function FileLinks({ id, type, files }) {
   )
 }
 
+function RunEventEntry({ entry }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <details className="run-event" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>
+        <code>{entry.event}</code>
+        <time dateTime={entry.created_at} title={entry.created_at}>
+          {dateFormat.format(new Date(entry.created_at))}
+        </time>
+      </summary>
+      {open && <pre>{JSON.stringify(entry.data, null, 2)}</pre>}
+    </details>
+  )
+}
+
+function RunEvents({ recordId, onError }) {
+  const [events, setEvents] = useState(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    request(`/runs/${recordId}/events`, { signal: controller.signal })
+      .then(setEvents)
+      .catch((err) => {
+        if (controller.signal.aborted) return
+        if (err.status === 401) onError(err)
+        else setError(err.message)
+      })
+    return () => controller.abort()
+  }, [recordId, onError])
+
+  if (error) return <Alert type="error" showIcon message={error} />
+  if (events == null) return <Spin className="loading" />
+  if (!events.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无已保存的事件" />
+  return events.map((entry) => <RunEventEntry key={entry.id} entry={entry} />)
+}
+
 function RunDetails({ recordId, systems, onClose, onError }) {
   const [detail, setDetail] = useState(null)
   const [error, setError] = useState('')
@@ -220,6 +257,10 @@ function RunDetails({ recordId, systems, onClose, onError }) {
               children: detail.content == null
                 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无正文" />
                 : <pre>{detail.content}</pre>,
+            },
+            {
+              key: 'events', label: '事件流', destroyOnHidden: true,
+              children: <RunEvents recordId={detail.id} onError={onError} />,
             },
           ]} />
         </>

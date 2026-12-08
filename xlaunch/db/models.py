@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from typing import Literal
 
+from pydantic import JsonValue
 from sqlalchemy import Index, String, Text
 from sqlmodel import JSON, Field, SQLModel
 
@@ -35,3 +36,13 @@ class RunRecord(SQLModel, table=True):
     output_files: list[str] = Field(default_factory=list, sa_type=JSON)
     structured_output: str | None = None
     content: str | None = None
+
+
+class RunEvent(SQLModel, table=True):
+    __tablename__ = "run_event"
+
+    id: int | None = Field(default=None, primary_key=True)
+    record_id: int = Field(foreign_key="run_record.id", index=True)
+    event: str
+    created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+    data: dict[str, JsonValue] = Field(sa_type=JSON)

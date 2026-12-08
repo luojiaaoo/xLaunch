@@ -7,7 +7,7 @@ from pydantic import JsonValue
 from sqlalchemy import Engine
 from sqlmodel import Session
 
-from xlaunch.db.models import RunRecord
+from xlaunch.db.models import RunEvent, RunRecord
 from xlaunch.harness.run_request import HarnessRequest
 
 
@@ -41,15 +41,6 @@ def create_record(
 async def record_event(
     engine: Engine, record_id: int, event: str, data: dict[str, JsonValue]
 ) -> None:
-    if event not in {
-        "content",
-        "output.structured",
-        "output.file",
-        "run.completed",
-        "run.failed",
-        "run.error",
-    }:
-        return
     await asyncify(_record_event)(engine, record_id, event, data)
 
 
@@ -79,6 +70,7 @@ def _record_event(
                 record.error_traceback = (
                     traceback if isinstance(traceback, str) else None
                 )
+        session.add(RunEvent(record_id=record_id, event=event, data=data))
         session.commit()
 
 

@@ -7,7 +7,7 @@ from uuid import UUID
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, SecretStr, field_validator
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import load_only
@@ -27,7 +27,7 @@ from xlaunch.api.downloads import (
     output_download,
     skill_download,
 )
-from xlaunch.db.models import RunRecord, RunStatus, System
+from xlaunch.db.models import RunEvent, RunRecord, RunStatus, System
 from xlaunch.identifiers import SystemId, UserId
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -106,6 +106,15 @@ class RunDetail(RunSummary):
 class RunPage(BaseModel):
     items: list[RunSummary]
     total: int
+
+
+class RunEventInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event: str
+    created_at: datetime
+    data: dict[str, JsonValue]
 
 
 RecordId = Annotated[int, Path(gt=0)]
@@ -242,6 +251,14 @@ def list_runs(
 @protected.get("/runs/{record_id}")
 def run_detail(record: RecordDep) -> RunDetail:
     return RunDetail.model_validate(record)
+
+
+@protected.get("/runs/{record_id}/events")
+def run_events(record: RecordDep, session: SessionDep) -> list[RunEventInfo]:
+    events = session.exec(
+        select(RunEvent).where(RunEvent.record_id == record.id).order_by(RunEvent.id)
+    )
+    return [RunEventInfo.model_validate(event) for event in events]
 
 
 @protected.get("/runs/{record_id}/input/{filename:path}", response_class=FileResponse)

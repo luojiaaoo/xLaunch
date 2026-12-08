@@ -505,7 +505,7 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
           )}
           {events[0]?.number > 1 && <p className="example-default">显示最近 {eventLimit} 条事件</p>}
           {events.map(({ number, time, event, payload }) => (
-            <details key={number} className="example-event">
+            <details key={number} className="run-event">
               <summary><code>{event}</code><time>{time}</time></summary>
               <pre>{payload}</pre>
             </details>
