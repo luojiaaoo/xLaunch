@@ -236,7 +236,9 @@ function RunDetails({ recordId, systems, onClose, onError }) {
             { label: '用户 ID', children: detail.user_id ?? '—' },
             { label: '调用时间', children: dateFormat.format(new Date(detail.created_at)) },
             { label: '运行状态', children: <><StatusTag status={detail.status} />{detail.error}</> },
-            ...(detail.error_reason ? [{ label: '错误原因', children: detail.error_reason }] : []),
+            ...(detail.status === 'failed' ? [{
+              label: '错误原因', children: detail.error_reason ?? '该记录未保存失败原因，可按 Run ID 查询服务端日志。',
+            }] : []),
             { label: '技能包', children: detail.skill_id ? (
               <Button size="small" icon={<DownloadOutlined />} href={downloadUrl(detail.id, 'skill')} download>
                 {detail.skill_id}

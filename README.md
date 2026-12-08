@@ -194,7 +194,7 @@ API 通过 OpenSandbox 读取每份文件的原始内容，并按工作区相对
 | `output.structured` | `run_id`、`data`（可解析的 JSON 字符串） |
 | `output.file` | `run_id`、`path`（沙箱原始工作区相对路径）、`url`（相对下载地址） |
 | `run.completed` | `run_id` |
-| `run.error` | `run_id`、`code`、`reason`（Worker 执行失败或交付结果缺失）、`traceback`（Worker 的标准错误输出，可以为空） |
+| `run.error` | `run_id`、`code`、`reason`（例如模型接口异常、Worker 超时、交付结果缺失）、`traceback`（可用的 Worker 标准错误输出，可以为空） |
 
 `tool.started` 和 `tool.completed` 的 `call_id` 沿用模型服务返回的工具调用 ID。`output_structured_data` 和 `output_file` 的调用参数、返回值和校验错误只交给 Agent。客户端分别通过 `output.structured` 和 `output.file` 接收成功提交的结果。
 

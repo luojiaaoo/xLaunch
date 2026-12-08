@@ -216,6 +216,10 @@ class OutputFile(BaseModel):
     path: WorkspacePath
 
 
+class WorkerModelError(BaseModel):
+    reason: Annotated[str, StringConstraints(min_length=1)]
+
+
 class WorkerEvent(BaseModel):
     """Worker 通过标准输出逐条发送的 JSON 事件。"""
 
@@ -227,6 +231,7 @@ class WorkerEvent(BaseModel):
         "tool.completed",
         "output.structured",
         "output.file",
+        "worker.model_error",
         "worker.done",
     ]
     data: dict[str, JsonValue] = Field(default_factory=dict)

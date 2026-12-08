@@ -214,8 +214,8 @@ curl.exe -fsS "$base$outputUrl" -H $auth -o summary.md
 | HTTP `413` | 检查上传大小。 |
 | HTTP `422` | 读取 JSON 响应中的 `detail`。字段校验错误通常含 `loc` 和 `msg`，文件校验错误可能直接返回字符串。 |
 | `run.completed` | 将任务标为成功。 |
-| `run.error` | 将任务标为失败。`code` 可能为 `worker_failed`、`structured_output_required` 或 `output_files_required`。 |
-| 终态前断流 | 将本次运行视为中断，记录已收到的 `run_id`，可据此查询管理台或服务端日志。沙箱初始化或依赖安装等内部故障也可能直接结束流。 |
+| `run.error` | 将任务标为失败并显示 `reason`。`code` 包括 `model_failed`（模型接口或响应异常）、`worker_timeout`（Worker 超出执行时限）、`worker_failed`（Worker 执行异常）、`structured_output_required`、`output_files_required` 和 `run_failed`（其他运行异常）。 |
+| 终态前断流 | 将本次运行视为中断，记录已收到的 `run_id`，可据此查询管理台或服务端日志。 |
 
 HTTP 200 表示流已建立。收到 `run.completed` 后再确认整次运行成功。主动取消请求或连接中断时，服务会尝试取消运行并清理沙箱。重新 POST 会开启一次新运行，客户端应按业务规则决定是否重试。
 

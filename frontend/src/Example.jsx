@@ -332,7 +332,7 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
           case 'run.error':
             terminal = true
             setStatus('失败')
-            setError(data.code)
+            setError(data.reason ? `${data.code} · ${data.reason}` : data.code)
             break
           default:
             break

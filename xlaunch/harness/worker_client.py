@@ -19,6 +19,7 @@ from harness_worker.protocol import (
     WORKSPACE_DIR,
     OutputFile,
     WorkerEvent,
+    WorkerModelError,
     WorkerRequest,
 )
 from xlaunch.harness.run_request import HarnessRequest
@@ -32,9 +33,12 @@ WORKER_DIR = "/opt/xlaunch"
 
 
 class WorkerExecutionError(RuntimeError):
-    def __init__(self, reason: str, stderr: str) -> None:
+    def __init__(
+        self, reason: str, stderr: str = "", *, code: str = "worker_failed"
+    ) -> None:
         super().__init__(reason)
         self.stderr = stderr
+        self.code = code
 
 
 class StructuredOutputRequired(RuntimeError):
@@ -92,6 +96,7 @@ async def execute_worker(
     stderr_tail = ""
     pending_size = 0
     worker_done = False
+    model_error: WorkerModelError | None = None
     has_structured_output = False
     remaining_files = set(request.output_files or ())
     output_bytes = 0
@@ -101,7 +106,12 @@ async def execute_worker(
 
     async def stdout(output: OutputMessage) -> None:
         # Execd 可能把一条 JSON 拆成多块，也可能在一块里返回多条。
-        nonlocal pending_size, worker_done, has_structured_output, output_bytes
+        nonlocal \
+            pending_size, \
+            worker_done, \
+            model_error, \
+            has_structured_output, \
+            output_bytes
         lines = output.text.split("\n")
         for index, line in enumerate(lines):
             if line:
@@ -111,13 +121,15 @@ async def execute_worker(
                 fragments.append(line)
             if index == len(lines) - 1 or not fragments:
                 continue
-            if worker_done:
-                raise RuntimeError("Unexpected output after worker.done")
+            if worker_done or model_error is not None:
+                raise RuntimeError("Unexpected output after worker terminal event.")
             event = WorkerEvent.model_validate_json("".join(fragments))
             fragments.clear()
             pending_size = 0
             if event.type == "worker.done":
                 worker_done = True
+            elif event.type == "worker.model_error":
+                model_error = WorkerModelError.model_validate(event.data)
             elif event.type == "output.file":
                 path = OutputFile.model_validate(event.data).path
                 if path not in remaining_files:
@@ -159,30 +171,44 @@ async def execute_worker(
 
     # 本地超时留出少量余量，让远端先终止命令并返回退出状态。
     timeout = timedelta(minutes=request.timeout_minutes)
-    with fail_after(timeout.total_seconds() + 5):
-        execution = await sandbox.commands.run(
-            [
-                f"{WORKER_DIR}/.venv/bin/python",
-                "-u",
-                "-P",
-                "-m",
-                "harness_worker.worker",
-            ],
-            opts=RunCommandOpts(
-                working_directory=WORKSPACE_DIR,
-                timeout=timeout,
-                envs={**model.worker_env(), "PYTHONPATH": WORKER_DIR},
-            ),
-            handlers=ExecutionHandlers(
-                on_stdout=stdout, on_stderr=stderr, skip_accumulation=True
-            ),
+    timeout_reason = (
+        f"Worker exceeded its {request.timeout_minutes}-minute execution limit."
+    )
+    try:
+        with fail_after(timeout.total_seconds() + 5) as deadline:
+            execution = await sandbox.commands.run(
+                [
+                    f"{WORKER_DIR}/.venv/bin/python",
+                    "-u",
+                    "-P",
+                    "-m",
+                    "harness_worker.worker",
+                ],
+                opts=RunCommandOpts(
+                    working_directory=WORKSPACE_DIR,
+                    timeout=timeout,
+                    envs={**model.worker_env(), "PYTHONPATH": WORKER_DIR},
+                ),
+                handlers=ExecutionHandlers(
+                    on_stdout=stdout, on_stderr=stderr, skip_accumulation=True
+                ),
+            )
+    except TimeoutError as exc:
+        if not deadline.cancelled_caught:
+            raise
+        raise WorkerExecutionError(
+            timeout_reason, stderr_tail.strip(), code="worker_timeout"
+        ) from exc
+    if model_error is not None and not fragments:
+        raise WorkerExecutionError(model_error.reason, code="model_failed")
+    if execution.error is not None and execution.error.name == "CommandTimeout":
+        raise WorkerExecutionError(
+            timeout_reason, stderr_tail.strip(), code="worker_timeout"
         )
     if execution.error is not None or execution.exit_code != 0:
         reason = f"Worker command failed (exit_code={execution.exit_code})"
         if execution.error is not None:
             reason = f"{reason}: {execution.error.name}: {execution.error.value}"
-        if execution.exit_code in {None, 0}:
-            raise RuntimeError(reason)
         raise WorkerExecutionError(reason, stderr_tail.strip())
     if fragments:
         raise WorkerExecutionError(
