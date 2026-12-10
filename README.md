@@ -45,6 +45,13 @@ docker compose --profile setup run --rm nexus-init
 </details>
 
 <details>
+<summary>调用详情与事件流</summary>
+
+![调用详情页，展示运行信息和按顺序排列的事件流](screenshots/PixPin_2026-12-10_18-02-11.jpg)
+
+</details>
+
+<details>
 <summary>系统管理</summary>
 
 ![系统管理页，展示已注册系统及遮挡后的 JWT 密钥](screenshots/PixPin_2026-12-10_17-12-33.jpg)

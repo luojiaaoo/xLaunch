@@ -9,6 +9,7 @@ import {
 } from '@ant-design/icons'
 import { downloadUrl, request } from './api'
 import { copyText } from './clipboard'
+import { downloadFile } from './download'
 import { Example } from './Example'
 
 const statuses = {
@@ -197,8 +198,7 @@ function RunEventEntry({ entry }) {
   )
 }
 
-function RunEvents({ recordId, onError }) {
-  const { message } = App.useApp()
+function RunEvents({ recordId, runId, onError }) {
   const [events, setEvents] = useState(null)
   const [error, setError] = useState('')
 
@@ -214,13 +214,9 @@ function RunEvents({ recordId, onError }) {
     return () => controller.abort()
   }, [recordId, onError])
 
-  async function copyEvents() {
-    try {
-      await copyText(JSON.stringify(events, null, 2))
-      message.success('事件流 JSON 已复制')
-    } catch (err) {
-      message.error(err.message)
-    }
+  function downloadEvents() {
+    const log = new Blob([JSON.stringify(events, null, 2)], { type: 'application/json' })
+    downloadFile(log, `run-${runId}-${recordId}-events.json`)
   }
 
   if (error) return <Alert type="error" showIcon message={error} />
@@ -229,7 +225,7 @@ function RunEvents({ recordId, onError }) {
   return (
     <>
       <div className="run-events-actions">
-        <Button type="text" size="small" icon={<CopyOutlined />} onClick={copyEvents}>复制完整事件流 JSON</Button>
+        <Button type="text" size="small" icon={<DownloadOutlined />} onClick={downloadEvents}>下载日志</Button>
       </div>
       {events.map((entry) => <RunEventEntry key={entry.id} entry={entry} />)}
     </>
@@ -291,7 +287,7 @@ function RunDetails({ recordId, systems, onClose, onError }) {
             },
             {
               key: 'events', label: '事件流', destroyOnHidden: true,
-              children: <RunEvents recordId={detail.id} onError={onError} />,
+              children: <RunEvents recordId={detail.id} runId={detail.run_id} onError={onError} />,
             },
           ]} />
         </>

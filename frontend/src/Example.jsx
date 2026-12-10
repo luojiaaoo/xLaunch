@@ -7,6 +7,7 @@ import 'highlight.js/styles/github.css'
 import apiGuideUrl from '../../docs/api-integration.md?url&no-inline'
 import { request } from './api'
 import { copyText } from './clipboard'
+import { downloadFile } from './download'
 import { buildCurlScript, harnessUrl, inputUploadPath, signTestToken, skillUploadPath, testTokenPath } from './testRequests'
 
 hljs.registerLanguage('bash', bash)
@@ -85,15 +86,6 @@ async function harnessRequest(url, token, { json, body, signal } = {}) {
 async function fetchTestToken(systemId, signal) {
   const { token } = await request(testTokenPath(systemId), { method: 'POST', signal })
   return token
-}
-
-function downloadFile(blob, filename) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function lines(value) {
