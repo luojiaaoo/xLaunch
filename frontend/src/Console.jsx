@@ -182,18 +182,7 @@ function FileLinks({ id, type, files }) {
 }
 
 function RunEventEntry({ entry }) {
-  const { message } = App.useApp()
   const [open, setOpen] = useState(false)
-  const json = open ? JSON.stringify(entry.data, null, 2) : null
-
-  async function copyJson() {
-    try {
-      await copyText(json)
-      message.success('JSON 已复制')
-    } catch (err) {
-      message.error(err.message)
-    }
-  }
 
   return (
     <details className="run-event" onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -203,19 +192,13 @@ function RunEventEntry({ entry }) {
           {dateFormat.format(new Date(entry.created_at))}
         </time>
       </summary>
-      {open && (
-        <>
-          <div className="run-event-actions">
-            <Button type="text" size="small" icon={<CopyOutlined />} onClick={copyJson}>复制 JSON</Button>
-          </div>
-          <pre>{json}</pre>
-        </>
-      )}
+      {open && <pre>{JSON.stringify(entry.data, null, 2)}</pre>}
     </details>
   )
 }
 
 function RunEvents({ recordId, onError }) {
+  const { message } = App.useApp()
   const [events, setEvents] = useState(null)
   const [error, setError] = useState('')
 
@@ -231,10 +214,26 @@ function RunEvents({ recordId, onError }) {
     return () => controller.abort()
   }, [recordId, onError])
 
+  async function copyEvents() {
+    try {
+      await copyText(JSON.stringify(events, null, 2))
+      message.success('事件流 JSON 已复制')
+    } catch (err) {
+      message.error(err.message)
+    }
+  }
+
   if (error) return <Alert type="error" showIcon message={error} />
   if (events == null) return <Spin className="loading" />
   if (!events.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无已保存的事件" />
-  return events.map((entry) => <RunEventEntry key={entry.id} entry={entry} />)
+  return (
+    <>
+      <div className="run-events-actions">
+        <Button type="text" size="small" icon={<CopyOutlined />} onClick={copyEvents}>复制完整事件流 JSON</Button>
+      </div>
+      {events.map((entry) => <RunEventEntry key={entry.id} entry={entry} />)}
+    </>
+  )
 }
 
 function RunDetails({ recordId, systems, onClose, onError }) {
