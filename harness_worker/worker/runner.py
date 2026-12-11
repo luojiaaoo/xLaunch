@@ -144,6 +144,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             }
             notice = (
                 "The run was forcibly interrupted because its tool execution budget ended. "
+                + "IMPORTANT: All tools are disabled. Do not attempt to call any tool. \n\n"
                 + INTERRUPTION_SUMMARY_INSTRUCTIONS
             )
         elif remaining <= TIMEOUT_NOTICE_SECONDS:
