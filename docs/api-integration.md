@@ -204,28 +204,32 @@ data: {"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 event: output.structured
 data: {"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","data":"{\"summary\":\"项目已通过验收\"}"}
 
+event: output.file
+data: {"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"summary.md","url":"/api/harness/output/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/summary.md"}
+
 event: run.completed
 data: {"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 
 ```
 
-先按 SSE 帧切分，再将外层 `data:` 内容解析为 JSON。`output.structured` 中的内层 `data` 是 JSON 字符串，需要再解析一次。网络分块可能切在 UTF-8 字符或 SSE 帧中间，使用增量解码并缓存未读完的帧，忽略以 `:` 开头的保活注释。浏览器可用 `fetch` 发送 POST 并读取 `response.body`。 [前端调用示例](../frontend/src/Example.jsx)
+先按 SSE 帧切分，读取 `event:` 确定事件类型，再将 `data:` 的内容解析为 JSON 对象。只有 `output.structured` 需要再解析一次其中的 `data` 字段。网络分块可能切在 UTF-8 字符或 SSE 帧中间，使用增量解码并缓存未读完的帧，忽略以 `:` 开头的保活注释。浏览器可用 `fetch` 发送 POST 并读取 `response.body`。 [前端调用示例](../frontend/src/Example.jsx)
 
-每条业务事件的 JSON 都带 `run_id`。
+每条业务事件的 JSON 都包含 `run_id`（字符串），格式为 32 位小写十六进制。请求带有上传返回的 `run_id` 时沿用该值，否则服务端生成新 ID。可用它关联下载地址和服务端日志。同一个上传 ID 可以用于多次运行，客户端按各自的响应流跟踪运行状态。
 
-| `event` | 其他字段及处理方式 |
+| `event` | `data:` 中除 `run_id` 外的字段及含义 |
 | --- | --- |
-| `run.started` | 记录 `run_id`，用于日志关联。 |
-| `sandbox.ready` | 任务运行环境已就绪。 |
-| `dependencies.started` / `dependencies.completed` | `manager` 为 `apt`、`python` 或 `npm`。 |
-| `reasoning` | `text` 为一个完整的思考块。模型提供可读思考时才会发送。 |
-| `content` | `content` 为一个完整的正文块，可能收到多次。 |
-| `tool.started` | `call_id`、`name`、`arguments`。可用 `call_id` 关联开始和结束。 |
-| `tool.completed` | `call_id`、`name`、`ok`、`result`，抛出异常时 `result` 为 `null`，并附 `error` 异常类型。 |
-| `output.structured` | `data` 为已经过校验的 JSON 字符串。 |
-| `output.file` | `path` 是文件的相对路径，`url` 是已编码的相对下载地址。每个成功提交的文件对应一条事件。 |
-| `run.completed` | 成功终态。 |
-| `run.error` | 失败终态。包含 `code`、`reason` 和可为空字符串的 `traceback`。 |
+| `run.started` | 只有 `run_id`。服务开始本次运行。 |
+| `sandbox.ready` | 只有 `run_id`。沙箱已就绪，随后安装所需依赖或启动 Worker。 |
+| `dependencies.started` | `manager`（字符串）为 `apt`、`python` 或 `npm`，表示该类依赖开始安装。仅为请求中指定了软件包的管理器发送。 |
+| `dependencies.completed` | `manager`（字符串）为 `apt`、`python` 或 `npm`，表示该类依赖已全部安装成功。 |
+| `reasoning` | `text`（字符串）为一个完整的思考块。模型提供可读思考时才会发送，一次运行可能有多个块。 |
+| `content` | `content`（字符串）为一个完整的正文块。一次运行可能有多个块，可按接收顺序展示。 |
+| `tool.started` | `call_id`（字符串）为模型返回的工具调用 ID，在同一响应流内用它关联 `tool.completed`。`name`（字符串）为工具名，MCP 工具带 `mcp_<服务名>_` 前缀。`arguments`（JSON 对象）为传给工具的实参。 |
+| `tool.completed` | `call_id` 和 `name`（字符串）对应开始事件。`ok`（布尔值）表示这次调用是否正常返回。`result` 为工具返回的文本（可为空字符串）。调用抛出异常时，`ok` 为 `false`，`result` 为 `null`，并带有 `error`（字符串），其值为异常类型名。正常返回时省略 `error`。 |
+| `output.structured` | `data`（字符串）为通过请求中 `schema_properties` 对应 Schema 校验的 JSON。再次解析该字符串得到业务结果对象，例如 `{"summary":"项目已通过验收"}`。 |
+| `output.file` | `path`（字符串）为文件在沙箱工作区中的原始相对路径。`url`（字符串）为已编码、以 `/api/harness/output/` 开头的相对下载地址。服务端每成功保存一份文件就发送一条，此时即可下载。 |
+| `run.completed` | 只有 `run_id`。本次运行成功结束，请求指定的交付物均已提交。 |
+| `run.error` | `code`（字符串）为程序可识别的错误码，取值见下节。`reason`（字符串）为可展示的失败原因。`traceback`（字符串）为可用的 Worker 标准错误输出末尾，可为 `""`。本次运行以失败结束。 |
 
 输出文件每次运行合计最多 32 MiB。优先将 `output.file.url` 拼到 `$base` 后直接发送 `GET`，沿用同一系统的 Bearer JWT，无需再次编码地址。以下命令读取一条实际事件里的 `url`，并将响应写入本地文件。
 
