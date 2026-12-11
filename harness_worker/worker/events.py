@@ -49,13 +49,29 @@ class ModelBlocks:
 
 
 async def stream_tool_invocation(
-    context: FunctionInvocationContext, call_next: Callable[[], Awaitable[None]]
+    context: FunctionInvocationContext,
+    call_next: Callable[[], Awaitable[None]],
+    *,
+    blocked_reason: str | None = None,
 ) -> None:
     name = context.function.name
     call_id = context.metadata["call_id"]
     data = {"call_id": call_id, "name": name}
     arguments = to_jsonable_python(context.arguments)
     emit(WorkerEvent(type="tool.started", data={**data, "arguments": arguments}))
+    if blocked_reason is not None:
+        emit(
+            WorkerEvent(
+                type="tool.completed",
+                data={
+                    **data,
+                    "status": "failed",
+                    "result": blocked_reason,
+                    "error": "ToolBlocked",
+                },
+            )
+        )
+        return
     try:
         await call_next()
     except Exception as exc:

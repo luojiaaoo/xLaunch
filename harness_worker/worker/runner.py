@@ -113,8 +113,8 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         context: ChatContext, call_next: Callable[[], Awaitable[None]]
     ) -> None:
         nonlocal incomplete_run_final_summary_turns
-        if incomplete_run_final_summary_turns >= 2:
-            # 工具调用被拒后最多再请求一次总结。
+        if incomplete_run_final_summary_turns >= 3:
+            # 首次总结后，工具调用被拒时最多再请求两次总结。
             finish_tool_loop(
                 context, content="模型在总结阶段反复请求已禁用的工具，未能完成总结。"
             )
@@ -181,17 +181,26 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         model_blocks.flush()
         if control.abandonment_reason is not None:
             raise MiddlewareTermination("Goal abandoned.")
+        name = context.function.name
+        is_private = name in private_tools or name.startswith("todos_")
+        blocked_result = None
         if not deliverables.pending:
-            context.result = "All requested deliverables have been submitted. Give the final reply now."
-            return
-        if control.interrupted:
-            context.result = (
+            blocked_result = (
+                "All requested deliverables have been submitted. Give the final reply now."
+            )
+        elif control.interrupted:
+            blocked_result = (
                 "Tools are disabled during the interruption summary. "
                 + INTERRUPTION_SUMMARY_INSTRUCTIONS
             )
+        if blocked_result is not None:
+            context.result = blocked_result
+            if not is_private:
+                await stream_tool_invocation(
+                    context, call_next, blocked_reason=blocked_result
+                )
             return
-        name = context.function.name
-        if name in private_tools or name.startswith("todos_"):
+        if is_private:
             await call_next()
             if name == control.give_up.name and control.abandonment_reason is not None:
                 raise MiddlewareTermination("Goal abandoned.")

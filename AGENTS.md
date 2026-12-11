@@ -177,7 +177,7 @@ API 通过 OpenSandbox 读取每份文件的原始内容，并按工作区相对
 | `reasoning` | `run_id`、`text` |
 | `content` | `run_id`、`content` |
 | `tool.started` | `run_id`、`call_id`、`name`、`arguments`（JSON 对象） |
-| `tool.completed` | `run_id`、`call_id`、`name`、`status`（正常返回为 `succeeded`，抛出异常为 `failed`）、`result`（返回文本或异常消息）、可选的 `error`（异常类型） |
+| `tool.completed` | `run_id`、`call_id`、`name`、`status`（正常返回为 `succeeded`，抛出异常或调用被拦截为 `failed`）、`result`（返回文本、异常消息或拦截原因）、可选的 `error`（异常类型或 `ToolBlocked`） |
 | `output.structured` | `run_id`、`data`（可解析的 JSON 字符串） |
 | `output.file` | `run_id`、`path`（沙箱原始工作区相对路径）、`url`（相对下载地址） |
 | `run.completed` | `run_id` |
@@ -185,9 +185,11 @@ API 通过 OpenSandbox 读取每份文件的原始内容，并按工作区相对
 
 `tool.started` 和 `tool.completed` 的 `call_id` 沿用模型服务返回的工具调用 ID。`output_structured_data` 和 `output_file` 的调用参数、返回值和校验错误只交给 Agent。客户端分别通过 `output.structured` 和 `output.file` 接收成功提交的结果。
 
+交付物已全部提交或进入超时总结阶段后，Worker 拦截公开工具调用并依次发送 `tool.started` 和 `tool.completed`，完成事件的 `error` 为 `ToolBlocked`。被拦截的工具不会执行。
+
 每轮结束后，请求所需的文件和结构化输出均已通过校验时，Worker 结束运行。还有交付物缺失时，Worker 把缺项和未完成的待办交给 Agent，在同一会话中继续执行。Agent 遇到无法解决的具体阻碍时，可调用 `give_up` 主动结束运行，API 在错误码为 `agent_abandoned` 的 `run.error` 中返回 Agent 提交的原因。
 
-Worker 在每轮模型请求准备开始时检查 `timeout_minutes` 的剩余预算。进入最后 10 秒前已经开始准备的轮次照常完成，包括上下文压缩、模型请求和返回的工具调用。如果到下一轮仍有交付物缺失，Worker 禁用工具，要求模型说明未完成的原因，并在总结结束后停止续跑。模型在总结阶段仍请求工具时，Worker 拒绝执行，并最多再请求一次总结。补答后仍请求工具时，Worker 返回模型反复请求已禁用工具的原因。API 通过 `content` 发送总结正文，并在错误码为 `worker_interrupted` 的 `run.error` 中将最后一个总结正文块用作 `reason`。没有总结正文时，Worker 用未完成的交付项生成原因。待办操作、`give_up` 工具调用和续跑提示仅在 Worker 内部流转。
+Worker 在每轮模型请求准备开始时检查 `timeout_minutes` 的剩余预算。进入最后 10 秒前已经开始准备的轮次照常完成，包括上下文压缩、模型请求和返回的工具调用。如果到下一轮仍有交付物缺失，Worker 禁用工具，要求模型说明未完成的原因，并在总结结束后停止续跑。模型在总结阶段仍请求工具时，Worker 拒绝执行，并最多再请求两次总结。第二次补答仍请求工具时，Worker 返回模型反复请求已禁用工具的原因。API 通过 `content` 发送总结正文，并在错误码为 `worker_interrupted` 的 `run.error` 中将最后一个总结正文块用作 `reason`。没有总结正文时，Worker 用未完成的交付项生成原因。待办操作、`give_up` 工具调用和续跑提示仅在 Worker 内部流转。
 
 Worker 命令的硬超时为 `timeout_minutes` 加 5 分钟。到达硬超时后，API 最多再等待 5 秒接收命令的退出结果。沙箱报告命令超时或 API 等待超时，都会返回错误码为 `worker_timeout` 的 `run.error`。
 
