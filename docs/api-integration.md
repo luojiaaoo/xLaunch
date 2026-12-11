@@ -225,7 +225,7 @@ data: {"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 | `reasoning` | `text`（字符串）为一个完整的思考块。模型提供可读思考时才会发送，一次运行可能有多个块。 |
 | `content` | `content`（字符串）为一个完整的正文块。一次运行可能有多个块，可按接收顺序展示。 |
 | `tool.started` | `call_id`（字符串）为模型返回的工具调用 ID，在同一响应流内用它关联 `tool.completed`。`name`（字符串）为工具名，MCP 工具带 `mcp_<服务名>_` 前缀。`arguments`（JSON 对象）为传给工具的实参。 |
-| `tool.completed` | `call_id` 和 `name`（字符串）对应开始事件。`ok`（布尔值）表示这次调用是否正常返回。`result` 为工具返回的文本（可为空字符串）。调用抛出异常时，`ok` 为 `false`，`result` 为 `null`，并带有 `error`（字符串），其值为异常类型名。正常返回时省略 `error`。 |
+| `tool.completed` | `call_id` 和 `name`（字符串）对应开始事件。`status`（字符串）在工具正常返回时为 `succeeded`，抛出异常时为 `failed`。`result`（字符串，可为空）为工具返回的文本。抛出异常时，`result` 为错误消息，同时发送 `error`（字符串）记录异常类型名。 |
 | `output.structured` | `data`（字符串）为通过请求中 `schema_properties` 对应 Schema 校验的 JSON。再次解析该字符串得到业务结果对象，例如 `{"summary":"项目已通过验收"}`。 |
 | `output.file` | `path`（字符串）为文件在沙箱工作区中的原始相对路径。`url`（字符串）为已编码、以 `/api/harness/output/` 开头的相对下载地址。服务端每成功保存一份文件就发送一条，此时即可下载。 |
 | `run.completed` | 只有 `run_id`。本次运行成功结束，请求指定的交付物均已提交。 |

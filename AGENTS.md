@@ -177,7 +177,7 @@ API 通过 OpenSandbox 读取每份文件的原始内容，并按工作区相对
 | `reasoning` | `run_id`、`text` |
 | `content` | `run_id`、`content` |
 | `tool.started` | `run_id`、`call_id`、`name`、`arguments`（JSON 对象） |
-| `tool.completed` | `run_id`、`call_id`、`name`、`ok`、`result`（返回文本，抛出异常时为 `null`）、可选的 `error`（异常类型） |
+| `tool.completed` | `run_id`、`call_id`、`name`、`status`（正常返回为 `succeeded`，抛出异常为 `failed`）、`result`（返回文本或异常消息）、可选的 `error`（异常类型） |
 | `output.structured` | `run_id`、`data`（可解析的 JSON 字符串） |
 | `output.file` | `run_id`、`path`（沙箱原始工作区相对路径）、`url`（相对下载地址） |
 | `run.completed` | `run_id` |

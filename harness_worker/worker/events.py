@@ -59,12 +59,17 @@ async def stream_tool_invocation(
                 type="tool.completed",
                 data={
                     **data,
-                    "ok": False,
-                    "result": None,
+                    "status": "failed",
+                    "result": str(exc) or type(exc).__name__,
                     "error": type(exc).__name__,
                 },
             )
         )
         raise
     result = Content.from_function_result(call_id, result=context.result).result
-    emit(WorkerEvent(type="tool.completed", data={**data, "ok": True, "result": result}))
+    emit(
+        WorkerEvent(
+            type="tool.completed",
+            data={**data, "status": "succeeded", "result": result},
+        )
+    )

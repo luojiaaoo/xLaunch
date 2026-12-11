@@ -305,7 +305,7 @@ export function Example({ guest = false, systemOptions = [], onSettled, onExpire
             break
           }
           case 'tool.completed':
-            if (data.ok && data.name.startsWith('mcp_')) {
+            if (data.status === 'succeeded' && data.name.startsWith('mcp_')) {
               setResult((current) => ({ ...current, mcpTool: data.name }))
             }
             break
