@@ -4,7 +4,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import timedelta
 from json import dumps
 from pathlib import Path
-from typing import Literal
+from time import time
 from urllib.parse import quote
 
 from anyio import Path as AsyncPath
@@ -96,7 +96,7 @@ async def execute_worker(
     fragments: list[str] = []
     stderr_tail = ""
     pending_size = 0
-    worker_finished: Literal["worker.done", "worker.abandoned"] | None = None
+    worker_finished: WorkerEvent | None = None
     model_error: WorkerModelError | None = None
     has_structured_output = False
     remaining_files = set(request.output_files or ())
@@ -128,7 +128,7 @@ async def execute_worker(
             fragments.clear()
             pending_size = 0
             if event.type in {"worker.done", "worker.abandoned"}:
-                worker_finished = event.type
+                worker_finished = event
             elif event.type == "worker.model_error":
                 model_error = WorkerModelError.model_validate(event.data)
             elif event.type == "output.file":
@@ -172,11 +172,12 @@ async def execute_worker(
 
     # 本地超时留出少量余量，让远端先终止命令并返回退出状态。
     timeout = timedelta(minutes=request.timeout_minutes)
+    timeout_seconds = timeout.total_seconds()
     timeout_reason = (
         f"Worker exceeded its {request.timeout_minutes}-minute execution limit."
     )
     try:
-        with fail_after(timeout.total_seconds() + 5) as deadline:
+        with fail_after(timeout_seconds + 5) as deadline:
             execution = await sandbox.commands.run(
                 [
                     f"{WORKER_DIR}/.venv/bin/python",
@@ -192,6 +193,7 @@ async def execute_worker(
                         **model.worker_env(),
                         "PYTHONPATH": WORKER_DIR,
                         "PYTHONIOENCODING": "utf-8",
+                        "XLAUNCH_WORKER_DEADLINE": str(time() + timeout_seconds),
                     },
                 ),
                 handlers=ExecutionHandlers(
@@ -223,9 +225,13 @@ async def execute_worker(
         raise WorkerExecutionError(
             "Worker exited without sending a terminal event.", stderr_tail.strip()
         )
-    if worker_finished == "worker.abandoned":
+    if worker_finished.type == "worker.abandoned":
+        reason = worker_finished.data.get("reason")
         raise WorkerExecutionError(
-            "Agent gave up and ended the run.", code="agent_abandoned"
+            reason
+            if isinstance(reason, str) and reason
+            else "Agent gave up and ended the run.",
+            code="agent_abandoned",
         )
     if request.schema_properties is not None and not has_structured_output:
         raise StructuredOutputRequired("Worker did not submit valid structured output.")

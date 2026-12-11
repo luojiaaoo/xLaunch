@@ -247,7 +247,7 @@ curl -fsS "$base$output_url" -H "$auth" -o summary.md
 | HTTP `413` | 检查上传大小。 |
 | HTTP `422` | 读取 JSON 响应中的 `detail`。字段校验错误通常含 `loc` 和 `msg`，文件校验错误可能直接返回字符串。 |
 | `run.completed` | 将任务标为成功。 |
-| `run.error` | 将任务标为失败并显示 `reason`。`code` 包括 `agent_abandoned`（Agent 调用 `give_up` 主动放弃）、`model_failed`（模型接口或响应异常）、`worker_timeout`（任务超时）、`worker_failed`（任务执行异常）、`structured_output_required`（缺少结构化结果）、`output_files_required`（缺少输出文件）和 `run_failed`（其他运行异常）。 |
+| `run.error` | 将任务标为失败并显示 `reason`。`code` 包括 `agent_abandoned`（任务被主动放弃）、`model_failed`（模型接口或响应异常）、`worker_timeout`（任务超时）、`worker_failed`（任务执行异常）、`structured_output_required`（缺少结构化结果）、`output_files_required`（缺少输出文件）和 `run_failed`（其他运行异常）。 |
 | 终态前断流 | 将本次运行视为中断，记录已收到的 `run_id` 以便排查。 |
 
 HTTP 200 表示流已建立。收到 `run.completed` 后再确认整次运行成功。重新 POST 会开启一次新运行，客户端应按业务规则决定是否重试。

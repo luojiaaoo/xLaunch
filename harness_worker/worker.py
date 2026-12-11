@@ -1,14 +1,16 @@
 """在沙箱内推进任务目标，并通过标准输出发送模型内容和交付事件。"""
 
 import os
-import sys
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from json import dumps
+from math import ceil
 from pathlib import Path as SyncPath
+from time import monotonic, time
 from typing import Any, Literal
 
 from agent_framework import (
+    AgentSession,
     ChatContext,
     ChatResponse,
     Content,
@@ -17,6 +19,7 @@ from agent_framework import (
     FunctionTool,
     Message,
     MiddlewareTermination,
+    SessionContext,
     SkillsProvider,
     TodoProvider,
     chat_middleware,
@@ -47,6 +50,8 @@ from harness_worker.tools.outputs import output_file_tool, structured_output_too
 from harness_worker.tools.shell import shell_tool
 
 REASONING_FIELD = "provider_reasoning_field"
+TIMEOUT_NOTICE_SECONDS = 30
+TIMEOUT_RESERVE_SECONDS = 10
 
 
 class ModelResponseError(RuntimeError):
@@ -125,6 +130,12 @@ def prepare_reasoning(
 
 
 async def run(request: WorkerRequest, workspace: Path) -> None:
+    deadline_env = os.environ.get("XLAUNCH_WORKER_DEADLINE")
+    deadline = (
+        monotonic() + (float(deadline_env) - time())
+        if deadline_env is not None
+        else None
+    )
     store = FileSystemAgentFileStore(workspace)
     prompt = request.prompt
     if request.attachments:
@@ -180,6 +191,17 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
 
     shell = shell_tool(SyncPath(workspace))
     todos = TodoProvider()
+
+    async def describe_remaining_work(session: AgentSession) -> list[str]:
+        items = await todos.store.load_items(session, source_id=todos.source_id)
+        pending_todos = [
+            f"Todo #{item.id}: {item.title}"
+            + (f" ({item.description})" if item.description else "")
+            for item in items
+            if not item.is_complete
+        ]
+        return [*pending_outputs.values(), *pending_todos]
+
     control = RunControl()
     private_tools = {tool.name for tool in [*output_tools, control.give_up]}
     skills_provider = None
@@ -207,18 +229,63 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             block_parts.clear()
             block_type = None
 
+    @chat_middleware
+    async def inject_timeout_notice(
+        context: ChatContext, call_next: Callable[[], Awaitable[None]]
+    ) -> None:
+        if (
+            deadline is not None
+            and (remaining := deadline - monotonic()) <= TIMEOUT_NOTICE_SECONDS
+        ):
+            seconds = ceil(remaining - TIMEOUT_RESERVE_SECONDS)
+            urgency = (
+                f"Time limit approaching. You have about {seconds} seconds left to finish."
+                if seconds > 0
+                else "The run is about to end."
+            )
+            remaining_work = await describe_remaining_work(session)
+            if not remaining_work:
+                action = "All requested deliverables and tracked tasks are complete. Give the final reply now."
+            elif seconds <= 0:
+                action = (
+                    "Call give_up now on its own. In the reason argument, explain why the goal "
+                    "cannot be completed in time and what is still unfinished."
+                )
+            else:
+                action = (
+                    "Prioritize the unfinished work listed below. Finish and submit any outstanding "
+                    "deliverables through the required output tools now."
+                )
+            notice = f"{urgency} {action}"
+            if remaining_work:
+                worklist = dumps(remaining_work, ensure_ascii=False).replace(
+                    "<", r"\u003c"
+                )
+                notice += f"\nCurrent unfinished work:\n{worklist}"
+            reminder = Message(
+                role="user",
+                contents=[f"<system-reminder>\n{notice}\n</system-reminder>"],
+            )
+            # 将提醒标记为临时上下文，避免框架将过期的倒计时写入会话历史。
+            reminder_context = SessionContext(
+                session_id=session.session_id, input_messages=[]
+            )
+            reminder_context.extend_messages("xlaunch-timeout", [reminder])
+            context.messages = [*context.messages, *reminder_context.get_messages()]
+        await call_next()
+
     @function_middleware
     async def stream_tool_invocation(
         context: FunctionInvocationContext, call_next: Callable[[], Awaitable[None]]
     ) -> None:
         flush_model_block()
-        if control.abandoned:
+        if control.abandonment_reason is not None:
             context.result = "The goal has already been abandoned."
             return
         name = context.function.name
         if name in private_tools or name.startswith("todos_"):
             await call_next()
-            if name == control.give_up.name and control.abandoned:
+            if name == control.give_up.name and control.abandonment_reason is not None:
                 raise MiddlewareTermination("Goal abandoned.")
             return
         call_id = context.metadata["call_id"]
@@ -285,10 +352,10 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 "original request, finish the open todos, and submit all required outputs. "
                 "Keep working on missing deliverables while a reasonable approach remains. "
                 "Investigate failures, fix recoverable errors, and try viable alternatives. "
-                "Use give_up only as a last resort when a concrete blocker makes the goal "
-                "impossible to complete in this run after all reasonable recovery attempts. "
-                "Include the blocker and remaining work in the numbered reply, then call "
-                "give_up on its own."
+                "Use give_up when a concrete blocker makes the goal impossible to complete "
+                "after all reasonable recovery attempts, or when a deadline reminder directs you "
+                "to stop with unfinished work. Call give_up on its own and explain the blocker "
+                "and remaining work in its reason argument."
                 "\n\nRun Python commands with uv from the workspace. If a skill uses python or "
                 "python3 directly, use uv run python with the same arguments. "
                 "For packages needed beyond the preinstalled environment, create a workspace "
@@ -308,7 +375,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             disable_file_memory=True,
             disable_web_search=True,
             tools=[*output_tools, control.give_up, shell, *mcp_tools],
-            middleware=[stream_tool_invocation],
+            middleware=[inject_timeout_notice, stream_tool_invocation],
         )
         session = agent.create_session()
         while True:
@@ -335,22 +402,23 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                         flush_model_block()
             finally:
                 flush_model_block()
-            if control.abandoned or not pending_outputs:
+            if control.abandonment_reason is not None or not pending_outputs:
                 break
 
-            items = await todos.store.load_items(session, source_id=todos.source_id)
-            pending_todos = [
-                f"Todo #{item.id}: {item.title}"
-                + (f" ({item.description})" if item.description else "")
-                for item in items
-                if not item.is_complete
-            ]
+            remaining_work = await describe_remaining_work(session)
             prompt = (
                 "The goal is still open. Continue from your current progress. Remaining work:\n- "
-                + "\n- ".join([*pending_outputs.values(), *pending_todos])
+                + "\n- ".join(remaining_work)
             )
     # 模型和 MCP 客户端关闭后，通知服务端 Worker 已执行完毕。
-    emit(WorkerEvent(type="worker.abandoned" if control.abandoned else "worker.done"))
+    if control.abandonment_reason is not None:
+        emit(
+            WorkerEvent(
+                type="worker.abandoned", data={"reason": control.abandonment_reason}
+            )
+        )
+    else:
+        emit(WorkerEvent(type="worker.done"))
 
 
 async def main() -> None:
