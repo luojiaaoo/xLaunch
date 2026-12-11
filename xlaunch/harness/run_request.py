@@ -58,7 +58,7 @@ class HarnessRequest(RunRequest):
         ge=1,
         le=60,
         strict=True,
-        description="Maximum worker execution time in minutes.",
+        description="Worker execution budget in minutes.",
     )
     init: HarnessInit | None = None
     skill_id: UUID | None = None

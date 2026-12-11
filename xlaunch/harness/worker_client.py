@@ -1,7 +1,6 @@
 """执行沙箱内的 Worker 并转发标准输出中的事件。"""
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from datetime import timedelta
 from json import dumps
 from pathlib import Path
 from time import time
@@ -30,6 +29,7 @@ from xlaunch.storage.skills import SkillBundle
 
 MAX_WORKER_EVENT = 8 * 1024 * 1024
 MAX_WORKER_STDERR = 16_384
+API_TIMEOUT_GRACE_SECONDS = 30
 WORKER_DIR = "/opt/xlaunch"
 
 
@@ -170,14 +170,11 @@ async def execute_worker(
             -MAX_WORKER_STDERR:
         ]
 
-    # 本地超时留出少量余量，让远端先终止命令并返回退出状态。
-    timeout = timedelta(minutes=request.timeout_minutes)
-    timeout_seconds = timeout.total_seconds()
-    timeout_reason = (
-        f"Worker exceeded its {request.timeout_minutes}-minute execution limit."
-    )
+    worker_budget_seconds = request.timeout_minutes * 60
+    api_timeout_seconds = worker_budget_seconds + API_TIMEOUT_GRACE_SECONDS
+    # API 多等 30 秒，让 Worker 完成最后一次模型调用并退出。
     try:
-        with fail_after(timeout_seconds + 5) as deadline:
+        with fail_after(api_timeout_seconds + 5) as api_timeout:
             execution = await sandbox.commands.run(
                 [
                     f"{WORKER_DIR}/.venv/bin/python",
@@ -188,12 +185,14 @@ async def execute_worker(
                 ],
                 opts=RunCommandOpts(
                     working_directory=WORKSPACE_DIR,
-                    timeout=timeout,
+                    timeout=api_timeout_seconds,
                     envs={
                         **model.worker_env(),
                         "PYTHONPATH": WORKER_DIR,
                         "PYTHONIOENCODING": "utf-8",
-                        "XLAUNCH_WORKER_DEADLINE": str(time() + timeout_seconds),
+                        "XLAUNCH_WORKER_DEADLINE": str(
+                            time() + worker_budget_seconds
+                        ),
                     },
                 ),
                 handlers=ExecutionHandlers(
@@ -201,16 +200,20 @@ async def execute_worker(
                 ),
             )
     except TimeoutError as exc:
-        if not deadline.cancelled_caught:
+        if not api_timeout.cancelled_caught:
             raise
         raise WorkerExecutionError(
-            timeout_reason, stderr_tail.strip(), code="worker_timeout"
+            f"Worker did not exit within {api_timeout_seconds} seconds.",
+            stderr_tail.strip(),
+            code="worker_timeout",
         ) from exc
     if model_error is not None and not fragments:
         raise WorkerExecutionError(model_error.reason, code="model_failed")
     if execution.error is not None and execution.error.name == "CommandTimeout":
         raise WorkerExecutionError(
-            timeout_reason, stderr_tail.strip(), code="worker_timeout"
+            "Worker command timed out in the sandbox.",
+            stderr_tail.strip(),
+            code="worker_timeout",
         )
     if execution.error is not None or execution.exit_code != 0:
         reason = f"Worker command failed (exit_code={execution.exit_code})"

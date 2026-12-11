@@ -130,12 +130,9 @@ def prepare_reasoning(
 
 
 async def run(request: WorkerRequest, workspace: Path) -> None:
-    deadline_env = os.environ.get("XLAUNCH_WORKER_DEADLINE")
-    deadline = (
-        monotonic() + (float(deadline_env) - time())
-        if deadline_env is not None
-        else None
-    )
+    deadline_timestamp = float(os.environ["XLAUNCH_WORKER_DEADLINE"])
+    deadline = monotonic() + (deadline_timestamp - time())
+    give_up_at = deadline - TIMEOUT_RESERVE_SECONDS
     store = FileSystemAgentFileStore(workspace)
     prompt = request.prompt
     if request.attachments:
@@ -146,6 +143,9 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         )
     pending_outputs: dict[str, str] = {}
     remaining_files = set(request.output_files or ())
+
+    def should_give_up() -> bool:
+        return bool(pending_outputs) and monotonic() >= give_up_at
 
     def emit_file_output(path: str) -> None:
         emit(WorkerEvent(type="output.file", data={"path": path}))
@@ -230,48 +230,59 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             block_type = None
 
     @chat_middleware
-    async def inject_timeout_notice(
+    async def guide_model_turn(
         context: ChatContext, call_next: Callable[[], Awaitable[None]]
     ) -> None:
-        if (
-            deadline is not None
-            and (remaining := deadline - monotonic()) <= TIMEOUT_NOTICE_SECONDS
-        ):
+        remaining = deadline - monotonic()
+        if not pending_outputs:
+            context.options = {
+                **(context.options or {}),
+                "tools": [],
+                "tool_choice": "none",
+            }
+            notice = (
+                "All requested deliverables have been submitted. Give the final reply now, "
+                "listing the steps you took in order."
+            )
+        elif should_give_up():
+            context.options = {
+                **(context.options or {}),
+                "tools": [control.give_up],
+                "tool_choice": {
+                    "mode": "required",
+                    "required_function_name": control.give_up.name,
+                },
+                "allow_multiple_tool_calls": False,
+            }
+            notice = (
+                "The run is about to end. Call give_up immediately and explain "
+                "the deadline and any unfinished work in its reason."
+            )
+        elif remaining <= TIMEOUT_NOTICE_SECONDS:
             seconds = ceil(remaining - TIMEOUT_RESERVE_SECONDS)
-            urgency = (
-                f"Time limit approaching. You have about {seconds} seconds left to finish."
-                if seconds > 0
-                else "The run is about to end."
+            notice = (
+                f"Time limit approaching. You have about {seconds} seconds left to finish. "
+                "Finish and submit the outstanding deliverables now."
             )
+        else:
+            await call_next()
+            return
+
+        if pending_outputs:
             remaining_work = await describe_remaining_work(session)
-            if not remaining_work:
-                action = "All requested deliverables and tracked tasks are complete. Give the final reply now."
-            elif seconds <= 0:
-                action = (
-                    "Call give_up now on its own. In the reason argument, explain why the goal "
-                    "cannot be completed in time and what is still unfinished."
-                )
-            else:
-                action = (
-                    "Prioritize the unfinished work listed below. Finish and submit any outstanding "
-                    "deliverables through the required output tools now."
-                )
-            notice = f"{urgency} {action}"
-            if remaining_work:
-                worklist = dumps(remaining_work, ensure_ascii=False).replace(
-                    "<", r"\u003c"
-                )
-                notice += f"\nCurrent unfinished work:\n{worklist}"
-            reminder = Message(
-                role="user",
-                contents=[f"<system-reminder>\n{notice}\n</system-reminder>"],
-            )
-            # 将提醒标记为临时上下文，避免框架将过期的倒计时写入会话历史。
-            reminder_context = SessionContext(
-                session_id=session.session_id, input_messages=[]
-            )
-            reminder_context.extend_messages("xlaunch-timeout", [reminder])
-            context.messages = [*context.messages, *reminder_context.get_messages()]
+            worklist = dumps(remaining_work, ensure_ascii=False).replace("<", r"\u003c")
+            notice += f"\nCurrent unfinished work:\n{worklist}"
+
+        reminder = Message(
+            role="user",
+            contents=[f"<system-reminder>\n{notice}\n</system-reminder>"],
+        )
+        # 将提醒标记为临时上下文，避免框架将其写入会话历史。
+        reminder_context = SessionContext(
+            session_id=session.session_id, input_messages=[]
+        )
+        reminder_context.extend_messages("xlaunch-reminder", [reminder])
+        context.messages = [*context.messages, *reminder_context.get_messages()]
         await call_next()
 
     @function_middleware
@@ -282,7 +293,16 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         if control.abandonment_reason is not None:
             context.result = "The goal has already been abandoned."
             return
+        if not pending_outputs:
+            context.result = (
+                "All requested deliverables have been submitted. Give the final reply now."
+            )
+            return
         name = context.function.name
+        # 请求可能在截止前已经发出，但其他工具在最后阶段不能再启动。
+        if should_give_up() and name != control.give_up.name:
+            context.result = "The run is about to end. Call give_up now."
+            return
         if name in private_tools or name.startswith("todos_"):
             await call_next()
             if name == control.give_up.name and control.abandonment_reason is not None:
@@ -349,7 +369,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 "contents in the tool outputs. Refer to files by their workspace-relative paths. "
                 "The client receives the download links separately."
                 "\n\nTrack the requirements of multi-step tasks with the todo tools. Verify the "
-                "original request, finish the open todos, and submit all required outputs. "
+                "original request and finish the open todos before submitting the last required output. "
                 "Keep working on missing deliverables while a reasonable approach remains. "
                 "Investigate failures, fix recoverable errors, and try viable alternatives. "
                 "Use give_up when a concrete blocker makes the goal impossible to complete "
@@ -375,7 +395,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             disable_file_memory=True,
             disable_web_search=True,
             tools=[*output_tools, control.give_up, shell, *mcp_tools],
-            middleware=[inject_timeout_notice, stream_tool_invocation],
+            middleware=[guide_model_turn, stream_tool_invocation],
         )
         session = agent.create_session()
         while True:
@@ -404,6 +424,9 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 flush_model_block()
             if control.abandonment_reason is not None or not pending_outputs:
                 break
+            if should_give_up():
+                prompt = "The run is about to end. Call give_up now."
+                continue
 
             remaining_work = await describe_remaining_work(session)
             prompt = (
