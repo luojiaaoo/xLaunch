@@ -1,6 +1,7 @@
 """在沙箱内推进任务目标，并通过标准输出发送模型内容和交付事件。"""
 
 import os
+import sys
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from json import dumps
@@ -255,6 +256,10 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             response_parser=parse_reasoning,
             message_preparer=prepare_reasoning,
             middleware=[check_model_response],
+            function_invocation_configuration={
+                "max_iterations": 9999,
+                "max_function_calls": 9999,
+            },
         )
         connections.push_async_callback(client.close)
         automatic_compaction = create_automatic_compaction(
