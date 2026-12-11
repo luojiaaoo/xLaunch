@@ -23,6 +23,7 @@ from agent_framework import (
     function_middleware,
 )
 from agent_framework.exceptions import ChatClientException
+from agent_framework.openai import OpenAIChatCompletionClient
 from anyio import Path
 from asyncer import runnify
 from httpx import AsyncClient
@@ -30,8 +31,8 @@ from pydantic import JsonValue
 from pydantic_core import to_jsonable_python
 
 from harness_worker.context_budget import (
-    BudgetedChatClient,
     ContextBudgetError,
+    ContextBudgetProvider,
 )
 from harness_worker.protocol import (
     REQUEST_FILE,
@@ -254,11 +255,13 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 timeout=10.0,
             )
         )
-        client = BudgetedChatClient(
-            model=os.environ["OPENAI_MODEL"],
+        context_budget = ContextBudgetProvider(
             tokenizer_client=tokenizer,
             context_tokens=int(os.environ["XLAUNCH_MAX_CONTEXT_WINDOW_TOKENS"]),
             output_tokens=max_output_tokens,
+        )
+        client = OpenAIChatCompletionClient(
+            model=os.environ["OPENAI_MODEL"],
             base_url=os.environ["OPENAI_BASE_URL"],
             api_key=os.environ.pop("OPENAI_API_KEY"),
             response_parser=parse_reasoning,
@@ -311,6 +314,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             disable_file_memory=True,
             disable_web_search=True,
             tools=[*output_tools, control.give_up, shell, *mcp_tools],
+            context_providers=[context_budget],
             middleware=[stream_tool_invocation],
         )
         session = agent.create_session()

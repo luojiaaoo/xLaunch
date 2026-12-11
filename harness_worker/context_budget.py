@@ -1,15 +1,20 @@
 """通过独立的 vLLM 分词服务控制模型请求的上下文预算。"""
 
-from collections.abc import Mapping, Sequence
-from typing import Any
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any, cast
 
 from agent_framework import (
-    CompactionStrategy,
+    AgentSession,
+    ChatContext,
+    ContextProvider,
     Message,
-    TokenizerProtocol,
+    SessionContext,
+    SupportsAgentRun,
     ToolResultCompactionStrategy,
     TruncationStrategy,
     annotate_message_groups,
+    apply_compaction,
+    chat_middleware,
     included_messages,
 )
 from agent_framework.openai import OpenAIChatCompletionClient
@@ -33,15 +38,15 @@ class ContextBudgetError(RuntimeError):
     """分词服务失败或压缩后仍超出上下文预算。"""
 
 
-class BudgetedChatClient(OpenAIChatCompletionClient):
+class ContextBudgetProvider(ContextProvider):
     def __init__(
         self,
         *,
         tokenizer_client: AsyncClient,
         context_tokens: int,
         output_tokens: int,
-        **kwargs: Any,
     ) -> None:
+        super().__init__("xlaunch_context_budget")
         input_tokens = context_tokens - output_tokens
         # 给分词服务与推理网关之间的部署差异留出余量。
         self.input_limit = input_tokens - max(256, (input_tokens + 9) // 10)
@@ -49,9 +54,8 @@ class BudgetedChatClient(OpenAIChatCompletionClient):
             raise ContextBudgetError(
                 "No context budget remains after reserving output."
             )
-        super().__init__(**kwargs)
         self.tokenizer_client = tokenizer_client
-        self.compaction_strategy = ToolResultCompactionStrategy(
+        self.compact_tool_results = ToolResultCompactionStrategy(
             keep_last_tool_call_groups=4,
         )
 
@@ -75,31 +79,47 @@ class BudgetedChatClient(OpenAIChatCompletionClient):
         return count
 
     async def _count_request(
-        self, messages: list[Message], options: Mapping[str, Any]
+        self,
+        client: OpenAIChatCompletionClient,
+        messages: list[Message],
+        options: Mapping[str, Any],
     ) -> int:
-        request = self._prepare_options(included_messages(messages), options)
+        # MAF 未公开 OpenAI 请求体的序列化接口。复用转换以计入指令、工具和思考字段。
+        request = client._prepare_options(included_messages(messages), options)
         # 省略推理模型 ID，由 vLLM 使用 VLLM_TOKENIZER_MODEL 选定的仓库。
         payload = {key: request[key] for key in TOKENIZE_CHAT_FIELDS if key in request}
         return await self._vllm_tokenize(payload)
 
-    async def _prepare_messages_for_model_call(
+    async def before_run(
         self,
-        messages: Sequence[Message],
         *,
-        compaction_strategy: CompactionStrategy | None = None,
-        tokenizer: TokenizerProtocol | None = None,
-        options: Mapping[str, Any] | None = None,
-    ) -> list[Message]:
-        request_options = options or {}
+        agent: SupportsAgentRun,
+        session: AgentSession,
+        context: SessionContext,
+        state: dict[str, Any],
+    ) -> None:
+        @chat_middleware
+        async def compact_request(
+            chat: ChatContext, call_next: Callable[[], Awaitable[None]]
+        ) -> None:
+            await self._compact_request(chat)
+            await call_next()
+
+        # 让 MAF 先为每次模型调用补齐历史、指令和工具，再计算 token。
+        context.extend_middleware(self.source_id, compact_request)
+
+    async def _compact_request(self, context: ChatContext) -> None:
+        client = cast(OpenAIChatCompletionClient, context.client)
+        options = context.options or {}
 
         async def fit_context(history: list[Message]) -> bool:
-            count = await self._count_request(history, request_options)
+            count = await self._count_request(client, history, options)
             if count <= self.input_limit:
                 return False
 
-            if compaction_strategy is not None and await compaction_strategy(history):
+            if await self.compact_tool_results(history):
                 annotate_message_groups(history)
-                count = await self._count_request(history, request_options)
+                count = await self._count_request(client, history, options)
 
             while count > self.input_limit:
                 # 按完整消息组删除旧历史，每轮重新向 vLLM 查询实际 token 数。
@@ -114,11 +134,9 @@ class BudgetedChatClient(OpenAIChatCompletionClient):
                         "Model request exceeds the input budget after compaction "
                         f"({count} tokens, {self.input_limit} available)."
                     )
-                count = await self._count_request(history, request_options)
+                count = await self._count_request(client, history, options)
             return True
 
-        return await super()._prepare_messages_for_model_call(
-            messages,
-            compaction_strategy=fit_context,
-            options=request_options,
+        context.messages = await apply_compaction(
+            list(context.messages), strategy=fit_context
         )
