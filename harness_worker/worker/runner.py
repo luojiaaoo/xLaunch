@@ -1,24 +1,23 @@
-"""在沙箱内推进任务目标，并通过标准输出发送模型内容和交付事件。"""
+"""在沙箱内运行 Agent，直至交付完成或主动放弃。"""
 
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack
 from json import dumps
 from math import ceil
 from pathlib import Path as SyncPath
 from time import monotonic, time
-from typing import Any, Literal
 
 from agent_framework import (
     AgentSession,
     ChatContext,
     ChatResponse,
-    Content,
+    ChatResponseUpdate,
     FileSystemAgentFileStore,
     FunctionInvocationContext,
-    FunctionTool,
     Message,
     MiddlewareTermination,
+    ResponseStream,
     SessionContext,
     SkillsProvider,
     TodoProvider,
@@ -27,11 +26,7 @@ from agent_framework import (
     function_middleware,
 )
 from agent_framework.exceptions import ChatClientException
-from agent_framework.openai import OpenAIChatCompletionClient
 from anyio import Path
-from asyncer import runnify
-from pydantic import JsonValue
-from pydantic_core import to_jsonable_python
 
 from harness_worker.context_budget import (
     ContextBudgetError,
@@ -46,87 +41,22 @@ from harness_worker.protocol import (
 )
 from harness_worker.tools.control import RunControl
 from harness_worker.tools.mcp import connect_mcp_tool
-from harness_worker.tools.outputs import output_file_tool, structured_output_tool
 from harness_worker.tools.shell import shell_tool
 
-REASONING_FIELD = "provider_reasoning_field"
+from .deliverables import Deliverables
+from .events import ModelBlocks, emit, stream_tool_invocation
+from .model import (
+    ModelResponseError,
+    create_model_client,
+    describe_model_request_error,
+)
+
 TIMEOUT_NOTICE_SECONDS = 30
 TIMEOUT_RESERVE_SECONDS = 10
 
 
-class ModelResponseError(RuntimeError):
-    """模型流结束时未提供可继续处理的响应。"""
-
-
-def validate_model_response(response: ChatResponse[Any]) -> None:
-    match response.finish_reason:
-        case "stop" | "tool_calls":
-            return
-        case "length":
-            reason = "Model output was truncated at the token limit."
-        case "content_filter":
-            reason = "Model output was blocked by the provider's content filter."
-        case None:
-            reason = "Model stream ended without a finish reason."
-        case other:
-            reason = f"Model stopped with an unexpected finish reason ({other})."
-    raise ModelResponseError(reason)
-
-
-@chat_middleware
-async def check_model_response(
-    context: ChatContext, call_next: Callable[[], Awaitable[None]]
-) -> None:
-    # 在每次模型调用结束时检查，包括工具执行之后的后续调用。
-    context.stream_result_transforms.append(validate_model_response)
-    await call_next()
-
-
-def emit(event: WorkerEvent) -> None:
-    # 用 ASCII 转义保留中文等字符，避免标准输出分块时切断 UTF-8 字符。
-    print(event.model_dump_json(ensure_ascii=True), flush=True)
-
-
-def parse_reasoning(message: object, contents: list[Content]) -> list[Content]:
-    for field in ("reasoning_content", "reasoning"):
-        value = getattr(message, field, None)
-        if isinstance(value, str) and value:
-            return [
-                Content.from_text_reasoning(
-                    text=value, additional_properties={REASONING_FIELD: field}
-                ),
-                *contents,
-            ]
-    return contents
-
-
-def prepare_reasoning(
-    message: Message, prepared: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    fields: dict[str, str] = {}
-    for content in message.contents:
-        if content.type != "text_reasoning" or not content.text:
-            continue
-        field = content.additional_properties.get(REASONING_FIELD)
-        if field is None:
-            continue
-        # Chat Completions 客户端把思考文本转成独立消息。将它放回服务商字段。
-        reasoning_message = [{"type": "text", "text": content.text}]
-        for index, item in enumerate(prepared):
-            if (
-                item.get("role") == "assistant"
-                and item.get("content") in (content.text, reasoning_message)
-                and "tool_calls" not in item
-            ):
-                prepared.pop(index)
-                break
-        fields[field] = fields.get(field, "") + content.text
-    if fields:
-        if not prepared:
-            prepared.append({"role": "assistant", "content": ""})
-        target = next((item for item in prepared if "tool_calls" in item), prepared[-1])
-        target.update(fields)
-    return prepared
+async def finish_tool_loop() -> AsyncIterator[ChatResponseUpdate]:
+    yield ChatResponseUpdate(finish_reason="stop")
 
 
 async def run(request: WorkerRequest, workspace: Path) -> None:
@@ -141,53 +71,11 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             "the working directory at these relative paths. Use them as input for the task.\n"
             + dumps(request.attachments, ensure_ascii=False)
         )
-    pending_outputs: dict[str, str] = {}
-    remaining_files = set(request.output_files or ())
+    deliverables = Deliverables(request, SyncPath(workspace))
+    prompt += deliverables.prompt_suffix
 
     def should_give_up() -> bool:
-        return bool(pending_outputs) and monotonic() >= give_up_at
-
-    def emit_file_output(path: str) -> None:
-        emit(WorkerEvent(type="output.file", data={"path": path}))
-        remaining_files.remove(path)
-        if remaining_files:
-            paths = dumps(sorted(remaining_files), ensure_ascii=False)
-            pending_outputs["output.file"] = (
-                f"Submit the remaining output files: {paths}"
-            )
-            return
-        pending_outputs.pop("output.file", None)
-
-    def emit_structured_output(data: dict[str, JsonValue]) -> None:
-        emit(WorkerEvent(type="output.structured", data={"data": data}))
-        pending_outputs.pop("output.structured", None)
-
-    output_tools: list[FunctionTool] = []
-    if request.output_files is not None:
-        output_tools.append(
-            output_file_tool(
-                SyncPath(workspace), emit_file_output, output_files=request.output_files
-            )
-        )
-        paths = dumps(request.output_files, ensure_ascii=False)
-        pending_outputs["output.file"] = f"Submit the requested output files: {paths}"
-        prompt += (
-            "\n\nBefore finishing, call output_file once for each of the following "
-            "workspace-relative paths. Submit each file once after writing its final contents. "
-            "If the tool reports an error, check the file and retry.\n" + paths
-        )
-    output_schema = request.output_schema
-    if output_schema is not None:
-        output_tools.append(
-            structured_output_tool(output_schema, emit_structured_output)
-        )
-        pending_outputs["output.structured"] = "Submit valid structured output."
-        prompt += (
-            "\n\nAfter completing the task and submitting any requested files, call "
-            "output_structured_data using its native JSON arguments. Submit an object "
-            "matching the following JSON Schema.\n"
-            + dumps(output_schema, ensure_ascii=False)
-        )
+        return bool(deliverables.pending) and monotonic() >= give_up_at
 
     shell = shell_tool(SyncPath(workspace))
     todos = TodoProvider()
@@ -200,10 +88,10 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             for item in items
             if not item.is_complete
         ]
-        return [*pending_outputs.values(), *pending_todos]
+        return [*deliverables.pending.values(), *pending_todos]
 
     control = RunControl()
-    private_tools = {tool.name for tool in [*output_tools, control.give_up]}
+    private_tools = {tool.name for tool in [*deliverables.tools, control.give_up]}
     skills_provider = None
     skill_instructions = ""
     if await Path(SKILLS_DIR).is_dir():
@@ -218,23 +106,14 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             "Use run_shell with absolute paths to access skill files outside the workspace."
         )
 
-    block_type: Literal["reasoning", "content"] | None = None
-    block_parts: list[str] = []
-
-    def flush_model_block() -> None:
-        nonlocal block_type
-        if block_type is not None:
-            field = "content" if block_type == "content" else "text"
-            emit(WorkerEvent(type=block_type, data={field: "".join(block_parts)}))
-            block_parts.clear()
-            block_type = None
+    model_blocks = ModelBlocks()
 
     @chat_middleware
     async def guide_model_turn(
         context: ChatContext, call_next: Callable[[], Awaitable[None]]
     ) -> None:
         remaining = deadline - monotonic()
-        if not pending_outputs:
+        if not deliverables.pending:
             context.options = {
                 **(context.options or {}),
                 "tools": [],
@@ -244,7 +123,13 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 "All requested deliverables have been submitted. Give the final reply now, "
                 "listing the steps you took in order."
             )
-        elif should_give_up():
+        elif remaining <= TIMEOUT_RESERVE_SECONDS:
+            if (context.options or {}).get("tool_choice") == "none":
+                # MAF 的收尾轮不能执行工具。先结束该轮，再由外层循环执行 give_up。
+                context.result = ResponseStream(
+                    finish_tool_loop(), finalizer=ChatResponse.from_updates
+                )
+                return
             context.options = {
                 **(context.options or {}),
                 "tools": [control.give_up],
@@ -268,7 +153,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             await call_next()
             return
 
-        if pending_outputs:
+        if deliverables.pending:
             remaining_work = await describe_remaining_work(session)
             worklist = dumps(remaining_work, ensure_ascii=False).replace("<", r"\u003c")
             notice += f"\nCurrent unfinished work:\n{worklist}"
@@ -286,17 +171,15 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         await call_next()
 
     @function_middleware
-    async def stream_tool_invocation(
+    async def guard_tool_invocation(
         context: FunctionInvocationContext, call_next: Callable[[], Awaitable[None]]
     ) -> None:
-        flush_model_block()
+        model_blocks.flush()
         if control.abandonment_reason is not None:
             context.result = "The goal has already been abandoned."
             return
-        if not pending_outputs:
-            context.result = (
-                "All requested deliverables have been submitted. Give the final reply now."
-            )
+        if not deliverables.pending:
+            context.result = "All requested deliverables have been submitted. Give the final reply now."
             return
         name = context.function.name
         # 请求可能在截止前已经发出，但其他工具在最后阶段不能再启动。
@@ -308,45 +191,11 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             if name == control.give_up.name and control.abandonment_reason is not None:
                 raise MiddlewareTermination("Goal abandoned.")
             return
-        call_id = context.metadata["call_id"]
-        data = {"call_id": call_id, "name": name}
-        arguments = to_jsonable_python(context.arguments)
-        emit(WorkerEvent(type="tool.started", data={**data, "arguments": arguments}))
-        try:
-            await call_next()
-        except Exception as exc:
-            emit(
-                WorkerEvent(
-                    type="tool.completed",
-                    data={
-                        **data,
-                        "ok": False,
-                        "result": None,
-                        "error": type(exc).__name__,
-                    },
-                )
-            )
-            raise
-        result = Content.from_function_result(call_id, result=context.result).result
-        emit(
-            WorkerEvent(
-                type="tool.completed", data={**data, "ok": True, "result": result}
-            )
-        )
+        await stream_tool_invocation(context, call_next)
 
     max_output_tokens = int(os.environ["XLAUNCH_MAX_OUTPUT_TOKENS"])
     async with AsyncExitStack() as connections:
-        client = OpenAIChatCompletionClient(
-            model=os.environ["OPENAI_MODEL"],
-            base_url=os.environ["OPENAI_BASE_URL"],
-            api_key=os.environ.pop("OPENAI_API_KEY"),
-            response_parser=parse_reasoning,
-            message_preparer=prepare_reasoning,
-            middleware=[check_model_response],
-            function_invocation_configuration={
-                "max_iterations": 40,
-            },
-        )
+        client = create_model_client()
         connections.push_async_callback(client.close)
         automatic_compaction = create_automatic_compaction(
             context_tokens=int(os.environ["XLAUNCH_MAX_CONTEXT_WINDOW_TOKENS"]),
@@ -394,35 +243,17 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             disable_mode=True,
             disable_file_memory=True,
             disable_web_search=True,
-            tools=[*output_tools, control.give_up, shell, *mcp_tools],
-            middleware=[guide_model_turn, stream_tool_invocation],
+            tools=[*deliverables.tools, control.give_up, shell, *mcp_tools],
+            middleware=[guide_model_turn, guard_tool_invocation],
         )
         session = agent.create_session()
         while True:
             try:
                 async for update in agent.run(prompt, stream=True, session=session):
-                    for content in update.contents:
-                        if content.type == "function_call":
-                            flush_model_block()
-                        if (
-                            content.type not in {"text_reasoning", "text"}
-                            or not content.text
-                        ):
-                            continue
-                        next_type = (
-                            "reasoning"
-                            if content.type == "text_reasoning"
-                            else "content"
-                        )
-                        if next_type != block_type:
-                            flush_model_block()
-                            block_type = next_type
-                        block_parts.append(content.text)
-                    if update.finish_reason is not None:
-                        flush_model_block()
+                    model_blocks.consume(update)
             finally:
-                flush_model_block()
-            if control.abandonment_reason is not None or not pending_outputs:
+                model_blocks.flush()
+            if control.abandonment_reason is not None or not deliverables.pending:
                 break
             if should_give_up():
                 prompt = "The run is about to end. Call give_up now."
@@ -460,22 +291,5 @@ async def main() -> None:
     except (ModelResponseError, ContextBudgetError) as exc:
         emit(WorkerEvent(type="worker.model_error", data={"reason": str(exc)}))
     except ChatClientException as exc:
-        cause = exc.__cause__ or exc
-        status = getattr(cause, "status_code", None)
-        request_id = getattr(cause, "request_id", None)
-        reason = f"Model request failed ({type(cause).__name__}"
-        if status is not None:
-            reason += f", HTTP {status}"
-        if request_id:
-            reason += f", request_id={request_id}"
-        reason += ")"
-        # 鉴权错误的响应可能回显密钥的一部分。
-        if status not in {401, 403} and (detail := str(cause).strip()):
-            reason += f": {detail}"
-        if status is None and (transport_error := cause.__cause__) is not None:
-            reason += f" ({type(transport_error).__name__}: {transport_error})"
+        reason = describe_model_request_error(exc)
         emit(WorkerEvent(type="worker.model_error", data={"reason": reason}))
-
-
-if __name__ == "__main__":
-    runnify(main)()
