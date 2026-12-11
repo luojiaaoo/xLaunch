@@ -257,12 +257,10 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             middleware=[check_model_response],
         )
         connections.push_async_callback(client.close)
-        automatic_compaction = connections.enter_context(
-            create_automatic_compaction(
-                context_tokens=int(os.environ["XLAUNCH_MAX_CONTEXT_WINDOW_TOKENS"]),
-                output_tokens=max_output_tokens,
-                summarizer=client,
-            )
+        automatic_compaction = create_automatic_compaction(
+            context_tokens=int(os.environ["XLAUNCH_MAX_CONTEXT_WINDOW_TOKENS"]),
+            output_tokens=max_output_tokens,
+            summarizer=client,
         )
         mcp_tools = [
             await connect_mcp_tool(connections, name, config)

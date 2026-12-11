@@ -9,7 +9,6 @@ dependencies = [
     "agent-framework-tools==1.0.0b261112",
     "anyio>=4.9",
     "asyncer>=0.0.20",
-    "httpx>=0.28.1,<1",
     "jsonschema>=4.26,<5",
     "mcp>=2.2.0,<3",
     "pydantic>=2",
