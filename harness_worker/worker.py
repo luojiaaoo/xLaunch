@@ -257,8 +257,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             message_preparer=prepare_reasoning,
             middleware=[check_model_response],
             function_invocation_configuration={
-                "max_iterations": 9999,
-                "max_function_calls": 9999,
+                "max_iterations": 40,
             },
         )
         connections.push_async_callback(client.close)
