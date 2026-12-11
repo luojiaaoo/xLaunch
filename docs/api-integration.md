@@ -2,9 +2,47 @@
 
 业务系统通过 `POST /api/harness` 提交任务，通过 SSE 接收文本、工具事件和交付物。需要附件时先上传再运行，输出文件通过 SSE 返回的地址下载。
 
+## 适合的场景
+
+xLaunch 适合**目标、业务规则和交付标准相对确定，但输入数据的格式或表达不确定**的任务。例如，从格式各异的报告中提取指定字段，将不同来源的材料整理成统一格式，或依据明确口径汇总附件并生成报告。这类任务可以利用 AI 理解不同格式和表述的能力，同时通过提示词、技能和输出约束明确交付要求。AI 的处理结果仍可能出错，业务系统应根据场景进行校验和必要的人工复核。
+
+如果需求本身高度灵活，需要用户在过程中不断澄清意图、反馈结果并通过多轮对话修正方向，则更适合使用支持连续交互的对话产品。xLaunch 的一次调用围绕既定目标自主执行；后续调用是独立运行，需要重新提供修正后的要求和必要输入。对于输入、处理规则和输出都能明确编程的确定性任务，也应优先考虑常规程序处理。
+
+## 接入思路：从输入到交付
+
+xLaunch 面向有明确交付目标的任务。普通对话通常通过多轮交流逐步澄清需求；一次 Harness 调用应尽量提供完成任务所需的背景、输入、规则和验收标准，让 Agent 在独立工作区内执行并提交结果。后续调用是新的运行，不应依赖上一次沙箱中的对话或临时文件。
+
+接入时先确定交付物，再倒推输入和执行要求：
+
+1. **定义目标和验收标准**：说明要解决的问题、目标读者、结果用途及判断完成的条件。
+2. **准备输入**：明确附件、数据来源和必要背景；需要外部信息时配置可访问的 MCP 工具。说明各输入的用途和优先级。
+3. **约束处理过程**：写清筛选范围、计算口径、格式要求和异常处理。信息不足时要求明确标注缺失，避免猜测或编造。
+4. **声明交付物**：用 `output_files` 指定文件路径，用 `schema_properties` 定义需要程序消费的字段；在提示词中说明内容要求及文件与结构化结果之间的一致性。两者至少提供一项。
+5. **测试并迭代**：在测试页运行真实或代表性样本，检查事件和交付物；根据实际偏差修改提示词或技能，再用正常、缺失和边界输入复测。
+
+例如，与其只写“分析附件并生成报告”，可以写：
+
+```text
+根据附件 sales.csv 生成月度销售报告，面向销售负责人。
+按月份汇总销售额，说明环比变化；缺失月份或无法计算环比时明确标注，不要推测原因。
+将报告保存并提交为 reports/sales.md。结构化结果返回月份和对应销售额，口径与报告一致。
+```
+
+请求还需在 `output_files` 中列出 `reports/sales.md`，并在 `schema_properties` 中定义月份和销售额的字段。提示词与这两项配置应保持一致。具体字段、计算口径和异常规则应按实际业务补充；清晰的提示词有助于减少偏差，但仍需检查交付物。
+
+### 在测试页调试并改进
+
+登录管理台后进入「测试案例」，选择已注册的系统；也可从登录页进入测试页并填写系统 ID 和密钥。填写提示词、输出要求，按需上传附件或技能、配置 MCP，然后点击「运行测试」。在「测试结果」检查结构化输出和下载文件，确认内容、格式和业务口径符合验收标准。
+
+打开「实时事件流」，按顺序观察 `content`、`tool.started` 和 `tool.completed`，用 `call_id` 对照工具调用的参数、结果和错误，追踪 Agent 实际采取的步骤；模型提供可读思考时还可查看 `reasoning`。输出工具的调用细节不在普通工具事件中展示，成功交付以 `output.structured` 和 `output.file` 为准。检查最终是否收到 `run.completed` 或 `run.error`，断流且没有终态时按中断处理。
+
+根据观察反向调整：输入理解有偏差就补充背景、字段含义和口径；工具调用失败就检查地址、权限和参数；交付内容不符合要求就明确格式、路径及验收标准。跨任务复用的流程、领域规则和参考资料可整理进技能包，具体任务的数据与交付要求仍写在请求中。每次调整后复测并核对产物。调用历史会保存请求和 MCP 认证头。
+
+测试页的「查看命令」根据当前表单生成 Bash 格式的 cURL 命令，供接入开发参考。本文的命令示例也使用 Bash。将验证通过的请求参数、SSE 处理和下载逻辑移入业务系统，JWT 签名密钥保存在业务后端。
+
 ## 1. 准备服务地址和系统令牌
 
-本地 Docker Compose 默认地址为 `http://127.0.0.1:8224`。部署方式参见 [README](../README.md)。服务启动后可以访问 `/docs` 查看交互式接口文档，或读取 `/openapi.json` 获取接口定义。
+本文使用 `http://127.0.0.1:8224` 作为本地 Docker Compose 测试地址。实际接入时，请将示例中的地址替换为实际部署的服务地址。部署方式参见 [README](../README.md)。服务启动后可以访问 `/docs` 查看交互式接口文档，或读取 `/openapi.json` 获取接口定义。
 
 1. 由管理员在「系统管理」注册业务系统，取得 `system_id` 和该系统独立的 JWT 签名密钥。
 2. 在业务后端用该密钥签发 `HS256` JWT。`iss` 填注册的 `system_id`，`exp` 填 UTC Unix 秒时间戳。以下示例使用 15 分钟有效期。
@@ -54,12 +92,12 @@ async function startHarness(apiBase, token) {
 }
 ```
 
-浏览器会先为带 `Authorization` 的跨域请求发送 `OPTIONS` 预检。可以用下面的 PowerShell 命令检查部署是否放行预检。
+浏览器会先为带 `Authorization` 的跨域请求发送 `OPTIONS` 预检。可以用下面的 Bash 命令检查部署是否放行预检。
 
-```powershell
-curl.exe -i -X OPTIONS 'http://127.0.0.1:8224/api/harness' `
-  -H 'Origin: http://localhost:5173' `
-  -H 'Access-Control-Request-Method: POST' `
+```bash
+curl -i -X OPTIONS 'http://127.0.0.1:8224/api/harness' \
+  -H 'Origin: http://localhost:5173' \
+  -H 'Access-Control-Request-Method: POST' \
   -H 'Access-Control-Request-Headers: authorization,content-type'
 ```
 
@@ -67,15 +105,15 @@ curl.exe -i -X OPTIONS 'http://127.0.0.1:8224/api/harness' `
 
 ## 2. 发起一次运行
 
-在 PowerShell 中，将已签发的系统 JWT 设为环境变量 `HARNESS_JWT`，再执行以下命令。`-N` 让 `curl.exe` 即时显示事件流。
+在 Bash 中，将已签发的系统 JWT 设为环境变量 `HARNESS_JWT`，再执行以下命令。`-N` 让 `curl` 即时显示事件流。
 
-```powershell
-$base = 'http://127.0.0.1:8224'
-$auth = "Authorization: Bearer $env:HARNESS_JWT"
+```bash
+base='http://127.0.0.1:8224'
+auth="Authorization: Bearer ${HARNESS_JWT:?请先设置系统 JWT}"
 
-@{ prompt = 'Summarize this note in one sentence: The project passed acceptance.'; user_id = 'u-42'; schema_properties = @{ summary = @{ type = 'string' } } } |
-  ConvertTo-Json -Depth 4 -Compress |
-  curl.exe -sS -N "$base/api/harness" -H $auth -H 'Content-Type: application/json' -H 'Accept: text/event-stream' --data-binary '@-'
+curl -sS -N "$base/api/harness" \
+  -H "$auth" -H 'Content-Type: application/json' -H 'Accept: text/event-stream' \
+  --data-binary '{"prompt":"Summarize this note in one sentence: The project passed acceptance.","user_id":"u-42","schema_properties":{"summary":{"type":"string"}}}'
 ```
 
 `POST /api/harness` 接收 JSON。必填 `prompt`，并至少提供 `output_files` 或 `schema_properties` 中的一项。两项均省略或为 `null` 时返回 HTTP 422。Agent 只获得对应的输出工具。接口拒绝未定义的字段。
@@ -114,16 +152,17 @@ $auth = "Authorization: Bearer $env:HARNESS_JWT"
 
 `POST /api/harness/input` 接收 `multipart/form-data`，每个文件使用一个名为 `files` 的字段。一次上传 1–128 个文件，合计最多 32 MiB。文件名只能是单个文件名，同一批次内忽略大小写后仍须唯一。上传成功返回 HTTP 201 和 `{"run_id":"…"}`。
 
-以下示例需要当前目录中有 `notes.txt` 和 `table.xlsx`，并沿用前面的 `$base` 和 `$auth`。
+以下示例需要当前目录中有 `notes.txt` 和 `table.xlsx`，以及用于解析 JSON 的 Python 3，并沿用前面的 `$base` 和 `$auth`。
 
-```powershell
-$upload = curl.exe -fsS "$base/api/harness/input" -H $auth -F 'files=@notes.txt' -F 'files=@table.xlsx' |
-  ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or -not $upload.run_id) { throw 'Input upload failed.' }
-
-@{ prompt = 'Summarize notes.txt and table.xlsx, then submit reports/summary.md.'; run_id = $upload.run_id; output_files = @('reports/summary.md') } |
-  ConvertTo-Json -Compress |
-  curl.exe -sS -N "$base/api/harness" -H $auth -H 'Content-Type: application/json' -H 'Accept: text/event-stream' --data-binary '@-'
+```bash
+upload=$(curl -fsS "$base/api/harness/input" -H "$auth" \
+  -F 'files=@notes.txt' -F 'files=@table.xlsx') &&
+run_id=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["run_id"])' <<< "$upload") &&
+curl -sS -N "$base/api/harness" \
+  -H "$auth" -H 'Content-Type: application/json' -H 'Accept: text/event-stream' \
+  --data-binary @- <<JSON
+{"prompt":"Summarize notes.txt and table.xlsx, then submit reports/summary.md.","run_id":"$run_id","output_files":["reports/summary.md"]}
+JSON
 ```
 
 服务将附件放入每次运行的新工作区，并在提示词中列出路径。同一个上传 `run_id` 可重复用于相同附件，每次 POST 都创建一条独立的运行记录并单独保存产物。该 ID 不提供幂等保证。
@@ -132,8 +171,8 @@ if ($LASTEXITCODE -ne 0 -or -not $upload.run_id) { throw 'Input upload failed.' 
 
 `POST /api/harness/skill` 接收一个名为 `file` 的文件字段，支持单个 `SKILL.md` 或包含至少一个 `SKILL.md` 的 ZIP。主定义文件名区分大小写，必须写成 `SKILL.md`。上传大小和解压后总大小各有 32 MiB 上限，ZIP 最多 128 个文件，单个 `SKILL.md` 上限为 128 KiB。`SKILL.md` 使用 UTF-8，文件开头的 YAML 元数据须包含 `name` 和 `description`。可将参考资料与 `SKILL.md` 放在同一技能目录，注入时会保留相对路径。
 
-```powershell
-curl.exe -fsS "$base/api/harness/skill" -H $auth -F 'file=@report-style.zip'
+```bash
+curl -fsS "$base/api/harness/skill" -H "$auth" -F 'file=@report-style.zip'
 ```
 
 成功时返回 HTTP 201 和 `{"skill_id":"…"}`，将 `skill_id` 放入后续的运行请求体。同一个技能可由所属系统多次使用。单文件按 YAML 中的 `name` 保存到 `skills/<system_id>/<uuid>/<name>/SKILL.md`。ZIP 直接解压到 `skills/<system_id>/<uuid>/`，保留包内目录结构。
@@ -194,9 +233,9 @@ data: {"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 
 输出文件每次运行合计最多 32 MiB。优先将 `output.file.url` 拼到 `$base` 后直接发送 `GET`，沿用同一系统的 Bearer JWT，无需再次编码地址。以下命令读取一条实际事件里的 `url`，并将响应写入本地文件。
 
-```powershell
-$outputUrl = Read-Host 'Paste output.file.url'
-curl.exe -fsS "$base$outputUrl" -H $auth -o summary.md
+```bash
+read -r -p 'Paste output.file.url: ' output_url
+curl -fsS "$base$output_url" -H "$auth" -o summary.md
 ```
 
 | 下载接口 | 地址参数 |
