@@ -1,0 +1,124 @@
+"""通过独立的 vLLM 分词服务控制模型请求的上下文预算。"""
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from agent_framework import (
+    CompactionStrategy,
+    Message,
+    TokenizerProtocol,
+    ToolResultCompactionStrategy,
+    TruncationStrategy,
+    annotate_message_groups,
+    included_messages,
+)
+from agent_framework.openai import OpenAIChatCompletionClient
+from httpx import AsyncClient, HTTPError, HTTPStatusError
+
+TOKENIZE_CHAT_FIELDS = (
+    "messages",
+    "tools",
+    "add_generation_prompt",
+    "continue_final_message",
+    "add_special_tokens",
+    "chat_template",
+    "chat_template_kwargs",
+    "response_format",
+    "media_io_kwargs",
+    "mm_processor_kwargs",
+)
+
+
+class ContextBudgetError(RuntimeError):
+    """分词服务失败或压缩后仍超出上下文预算。"""
+
+
+class BudgetedChatClient(OpenAIChatCompletionClient):
+    def __init__(
+        self,
+        *,
+        tokenizer_client: AsyncClient,
+        context_tokens: int,
+        output_tokens: int,
+        **kwargs: Any,
+    ) -> None:
+        input_tokens = context_tokens - output_tokens
+        # 给分词服务与推理网关之间的部署差异留出余量。
+        self.input_limit = input_tokens - max(256, (input_tokens + 9) // 10)
+        if self.input_limit <= 0:
+            raise ContextBudgetError(
+                "No context budget remains after reserving output."
+            )
+        super().__init__(**kwargs)
+        self.tokenizer_client = tokenizer_client
+        self.compaction_strategy = ToolResultCompactionStrategy(
+            keep_last_tool_call_groups=4,
+        )
+
+    async def _vllm_tokenize(self, payload: dict[str, Any]) -> int:
+        try:
+            response = await self.tokenizer_client.post("/tokenize", json=payload)
+            response.raise_for_status()
+            data = response.json()
+        except HTTPStatusError as exc:
+            status = exc.response.status_code
+            raise ContextBudgetError(f"vLLM tokenizer returned HTTP {status}.") from exc
+        except HTTPError as exc:
+            raise ContextBudgetError(
+                f"vLLM tokenizer request failed ({type(exc).__name__})."
+            ) from exc
+        except ValueError as exc:
+            raise ContextBudgetError("vLLM tokenizer returned invalid JSON.") from exc
+        count = data.get("count") if isinstance(data, dict) else None
+        if type(count) is not int or count < 0:
+            raise ContextBudgetError("vLLM tokenizer returned an invalid token count.")
+        return count
+
+    async def _count_request(
+        self, messages: list[Message], options: Mapping[str, Any]
+    ) -> int:
+        request = self._prepare_options(included_messages(messages), options)
+        # 省略推理模型 ID，由 vLLM 使用 VLLM_TOKENIZER_MODEL 选定的仓库。
+        payload = {key: request[key] for key in TOKENIZE_CHAT_FIELDS if key in request}
+        return await self._vllm_tokenize(payload)
+
+    async def _prepare_messages_for_model_call(
+        self,
+        messages: Sequence[Message],
+        *,
+        compaction_strategy: CompactionStrategy | None = None,
+        tokenizer: TokenizerProtocol | None = None,
+        options: Mapping[str, Any] | None = None,
+    ) -> list[Message]:
+        request_options = options or {}
+
+        async def fit_context(history: list[Message]) -> bool:
+            count = await self._count_request(history, request_options)
+            if count <= self.input_limit:
+                return False
+
+            if compaction_strategy is not None and await compaction_strategy(history):
+                annotate_message_groups(history)
+                count = await self._count_request(history, request_options)
+
+            while count > self.input_limit:
+                # 按完整消息组删除旧历史，每轮重新向 vLLM 查询实际 token 数。
+                keep = max(1, len(included_messages(history)) // 2)
+                truncate = TruncationStrategy(
+                    max_n=keep,
+                    compact_to=keep,
+                    preserve_first_user_group=True,
+                )
+                if not await truncate(history):
+                    raise ContextBudgetError(
+                        "Model request exceeds the input budget after compaction "
+                        f"({count} tokens, {self.input_limit} available)."
+                    )
+                count = await self._count_request(history, request_options)
+            return True
+
+        return await super()._prepare_messages_for_model_call(
+            messages,
+            compaction_strategy=fit_context,
+            options=request_options,
+        )

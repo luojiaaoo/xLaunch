@@ -33,6 +33,8 @@ class ModelConfig(BaseModel):
     id: str = ""
     base_url: str = "https://api.openai.com/v1"
     api_key: SecretStr = SecretStr("")
+    max_context_window_tokens: int = Field(gt=0, strict=True)
+    max_output_tokens: int = Field(gt=0, strict=True)
 
     def model_post_init(self, context: object) -> None:
         if not self.id or not self.api_key.get_secret_value().strip():
@@ -58,6 +60,8 @@ class ModelConfig(BaseModel):
             "OPENAI_MODEL": self.id,
             "OPENAI_API_KEY": self.api_key.get_secret_value().strip(),
             "OPENAI_BASE_URL": self.base_url,
+            "XLAUNCH_MAX_CONTEXT_WINDOW_TOKENS": str(self.max_context_window_tokens),
+            "XLAUNCH_MAX_OUTPUT_TOKENS": str(self.max_output_tokens),
         }
 
 
@@ -123,7 +127,7 @@ class AdminSettings(TomlSettings):
 
 
 class Settings(PathsSettings):
-    model: ModelConfig = Field(default_factory=ModelConfig)
+    model: ModelConfig
     sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
 
 

@@ -187,7 +187,11 @@ async def execute_worker(
                 opts=RunCommandOpts(
                     working_directory=WORKSPACE_DIR,
                     timeout=timeout,
-                    envs={**model.worker_env(), "PYTHONPATH": WORKER_DIR},
+                    envs={
+                        **model.worker_env(),
+                        "PYTHONPATH": WORKER_DIR,
+                        "PYTHONIOENCODING": "utf-8",
+                    },
                 ),
                 handlers=ExecutionHandlers(
                     on_stdout=stdout, on_stderr=stderr, skip_accumulation=True

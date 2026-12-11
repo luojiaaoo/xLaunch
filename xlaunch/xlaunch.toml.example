@@ -3,6 +3,8 @@
 id = ""
 base_url = "https://api.openai.com/v1"
 api_key = ""
+max_context_window_tokens = 262144
+max_output_tokens = 32768
 
 [sandbox]
 # Worker 镜像及 OpenSandbox 服务地址。

@@ -23,12 +23,16 @@ from agent_framework import (
     function_middleware,
 )
 from agent_framework.exceptions import ChatClientException
-from agent_framework.openai import OpenAIChatCompletionClient
 from anyio import Path
 from asyncer import runnify
+from httpx import AsyncClient
 from pydantic import JsonValue
 from pydantic_core import to_jsonable_python
 
+from harness_worker.context_budget import (
+    BudgetedChatClient,
+    ContextBudgetError,
+)
 from harness_worker.protocol import (
     REQUEST_FILE,
     SKILLS_DIR,
@@ -242,20 +246,30 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             )
         )
 
-    client = OpenAIChatCompletionClient(
-        model=os.environ["OPENAI_MODEL"],
-        base_url=os.environ["OPENAI_BASE_URL"],
-        api_key=os.environ.pop("OPENAI_API_KEY"),
-        response_parser=parse_reasoning,
-        message_preparer=prepare_reasoning,
-        middleware=[check_model_response],
-        function_invocation_configuration={
-            # 分别限制模型往返次数和工具调用次数。
-            "max_iterations": 12,
-            "max_function_calls": 30,
-        },
-    )
+    max_output_tokens = int(os.environ["XLAUNCH_MAX_OUTPUT_TOKENS"])
     async with AsyncExitStack() as connections:
+        tokenizer = await connections.enter_async_context(
+            AsyncClient(
+                base_url="http://vllm-tokenizer:8000",
+                timeout=10.0,
+            )
+        )
+        client = BudgetedChatClient(
+            model=os.environ["OPENAI_MODEL"],
+            tokenizer_client=tokenizer,
+            context_tokens=int(os.environ["XLAUNCH_MAX_CONTEXT_WINDOW_TOKENS"]),
+            output_tokens=max_output_tokens,
+            base_url=os.environ["OPENAI_BASE_URL"],
+            api_key=os.environ.pop("OPENAI_API_KEY"),
+            response_parser=parse_reasoning,
+            message_preparer=prepare_reasoning,
+            middleware=[check_model_response],
+            function_invocation_configuration={
+                # 分别限制模型往返次数和工具调用次数。
+                "max_iterations": 12,
+                "max_function_calls": 30,
+            },
+        )
         connections.push_async_callback(client.close)
         mcp_tools = [
             await connect_mcp_tool(connections, name, config)
@@ -286,6 +300,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 "virtual environment with uv venv and install into it with uv pip install."
                 + skill_instructions
             ),
+            max_output_tokens=max_output_tokens,
             skills_provider=skills_provider,
             # 文件工具仅操作一次性工作区，当前接口可以直接执行这些工具。
             file_access_store=store,
@@ -354,7 +369,7 @@ async def main() -> None:
     # 每次请求独占一个沙箱，工作区随沙箱销毁。
     try:
         await run(request, Path(WORKSPACE_DIR))
-    except ModelResponseError as exc:
+    except (ModelResponseError, ContextBudgetError) as exc:
         emit(WorkerEvent(type="worker.model_error", data={"reason": str(exc)}))
     except ChatClientException as exc:
         cause = exc.__cause__ or exc

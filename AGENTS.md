@@ -23,6 +23,10 @@ Compose 的 `worker-init` 构建 `xlaunch-worker:local` 并运行一次后退出
 
 Compose 将 `xlaunch/xlaunch.toml` 以只读方式挂载到 API 容器中。各 API worker 缓存配置 30 秒。修改文件内容后，缓存过期后的首个请求会重新读取配置。
 
+Compose 的 `vllm-tokenizer` 用 CPU 启动 `vllm launch render`。在根目录 `.env` 设置 `VLLM_TOKENIZER_MODEL`，默认 `Qwen/Qwen3.8-27B`。vLLM 从 ModelScope 获取分词所需文件，缓存保存在 `./data/modelscope/`。分词模型及聊天模板应与推理网关使用的版本一致。
+
+`[model]` 的 `max_context_window_tokens` 和 `max_output_tokens` 按推理网关实际限制填写。Worker 扣除生成预算，并为网关和分词服务间的部署差异预留输入预算的 10%（至少 256 token）。每次调用前，Worker 将消息和工具定义发给 `http://vllm-tokenizer:8000/tokenize`，请求超时为 10 秒。超出预算时先压缩较早的工具结果，必要时再裁剪较早的消息组，并重新计数。分词请求失败或压缩后仍超限时返回 `run.error`。上传附件由 Agent 在沙箱里读取。
+
 ## 系统认证和调用历史
 
 启动后访问管理台并登录，在「系统管理」中添加系统，填写系统名称、系统 ID 和至少 32 个字符的独立随机 JWT 密钥。系统列表默认以星号遮住密钥，可点击查看或复制。
