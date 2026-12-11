@@ -350,7 +350,7 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 + "\n- ".join([*pending_outputs.values(), *pending_todos])
             )
     # 模型和 MCP 客户端关闭后，通知服务端 Worker 已执行完毕。
-    emit(WorkerEvent(type="worker.done"))
+    emit(WorkerEvent(type="worker.abandoned" if control.abandoned else "worker.done"))
 
 
 async def main() -> None:

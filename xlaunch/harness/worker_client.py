@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import timedelta
 from json import dumps
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote
 
 from anyio import Path as AsyncPath
@@ -95,7 +96,7 @@ async def execute_worker(
     fragments: list[str] = []
     stderr_tail = ""
     pending_size = 0
-    worker_done = False
+    worker_finished: Literal["worker.done", "worker.abandoned"] | None = None
     model_error: WorkerModelError | None = None
     has_structured_output = False
     remaining_files = set(request.output_files or ())
@@ -108,7 +109,7 @@ async def execute_worker(
         # Execd 可能把一条 JSON 拆成多块，也可能在一块里返回多条。
         nonlocal \
             pending_size, \
-            worker_done, \
+            worker_finished, \
             model_error, \
             has_structured_output, \
             output_bytes
@@ -121,13 +122,13 @@ async def execute_worker(
                 fragments.append(line)
             if index == len(lines) - 1 or not fragments:
                 continue
-            if worker_done or model_error is not None:
+            if worker_finished is not None or model_error is not None:
                 raise RuntimeError("Unexpected output after worker terminal event.")
             event = WorkerEvent.model_validate_json("".join(fragments))
             fragments.clear()
             pending_size = 0
-            if event.type == "worker.done":
-                worker_done = True
+            if event.type in {"worker.done", "worker.abandoned"}:
+                worker_finished = event.type
             elif event.type == "worker.model_error":
                 model_error = WorkerModelError.model_validate(event.data)
             elif event.type == "output.file":
@@ -218,9 +219,13 @@ async def execute_worker(
         raise WorkerExecutionError(
             "Worker ended with an incomplete event.", stderr_tail.strip()
         )
-    if not worker_done:
+    if worker_finished is None:
         raise WorkerExecutionError(
-            "Worker exited without sending worker.done.", stderr_tail.strip()
+            "Worker exited without sending a terminal event.", stderr_tail.strip()
+        )
+    if worker_finished == "worker.abandoned":
+        raise WorkerExecutionError(
+            "Agent gave up and ended the run.", code="agent_abandoned"
         )
     if request.schema_properties is not None and not has_structured_output:
         raise StructuredOutputRequired("Worker did not submit valid structured output.")
