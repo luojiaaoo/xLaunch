@@ -1,6 +1,7 @@
 """执行沙箱内的 Worker 并转发标准输出中的事件。"""
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from datetime import timedelta
 from json import dumps
 from pathlib import Path
 from time import time
@@ -29,7 +30,8 @@ from xlaunch.storage.skills import SkillBundle
 
 MAX_WORKER_EVENT = 8 * 1024 * 1024
 MAX_WORKER_STDERR = 16_384
-API_TIMEOUT_GRACE_SECONDS = 30
+WORKER_SHUTDOWN_GRACE = timedelta(minutes=5)
+WORKER_EXIT_REPORT_GRACE_SECONDS = 5
 WORKER_DIR = "/opt/xlaunch"
 
 
@@ -127,7 +129,7 @@ async def execute_worker(
             event = WorkerEvent.model_validate_json("".join(fragments))
             fragments.clear()
             pending_size = 0
-            if event.type in {"worker.done", "worker.abandoned"}:
+            if event.type in {"worker.done", "worker.abandoned", "worker.interrupted"}:
                 worker_finished = event
             elif event.type == "worker.model_error":
                 model_error = WorkerModelError.model_validate(event.data)
@@ -170,11 +172,12 @@ async def execute_worker(
             -MAX_WORKER_STDERR:
         ]
 
-    worker_budget_seconds = request.timeout_minutes * 60
-    api_timeout_seconds = worker_budget_seconds + API_TIMEOUT_GRACE_SECONDS
-    # API 多等 30 秒，让 Worker 完成最后一次模型调用并退出。
+    worker_budget = timedelta(minutes=request.timeout_minutes)
+    command_timeout = worker_budget + WORKER_SHUTDOWN_GRACE
     try:
-        with fail_after(api_timeout_seconds + 5) as api_timeout:
+        with fail_after(
+            command_timeout.total_seconds() + WORKER_EXIT_REPORT_GRACE_SECONDS
+        ) as api_timeout:
             execution = await sandbox.commands.run(
                 [
                     f"{WORKER_DIR}/.venv/bin/python",
@@ -185,13 +188,13 @@ async def execute_worker(
                 ],
                 opts=RunCommandOpts(
                     working_directory=WORKSPACE_DIR,
-                    timeout=api_timeout_seconds,
+                    timeout=command_timeout,
                     envs={
                         **model.worker_env(),
                         "PYTHONPATH": WORKER_DIR,
                         "PYTHONIOENCODING": "utf-8",
                         "XLAUNCH_WORKER_DEADLINE": str(
-                            time() + worker_budget_seconds
+                            time() + worker_budget.total_seconds()
                         ),
                     },
                 ),
@@ -203,7 +206,7 @@ async def execute_worker(
         if not api_timeout.cancelled_caught:
             raise
         raise WorkerExecutionError(
-            f"Worker did not exit within {api_timeout_seconds} seconds.",
+            "Worker did not report an exit before the API deadline.",
             stderr_tail.strip(),
             code="worker_timeout",
         ) from exc
@@ -235,6 +238,14 @@ async def execute_worker(
             if isinstance(reason, str) and reason
             else "Agent gave up and ended the run.",
             code="agent_abandoned",
+        )
+    if worker_finished.type == "worker.interrupted":
+        reason = worker_finished.data.get("reason")
+        raise WorkerExecutionError(
+            reason
+            if isinstance(reason, str) and reason
+            else "The run was interrupted with deliverables still pending.",
+            code="worker_interrupted",
         )
     if request.schema_properties is not None and not has_structured_output:
         raise StructuredOutputRequired("Worker did not submit valid structured output.")

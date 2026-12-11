@@ -115,7 +115,7 @@ curl -sS -N "$base/api/harness" \
 | 字段 | 格式与用途 |
 | --- | --- |
 | `prompt` | 字符串，去除首尾空白后长度为 1–16,000 字符。 |
-| `timeout_minutes` | Worker 的执行时间预算，接受 1–60 之间的整数分钟，默认 3 分钟。进入最后 10 秒后，如果仍有交付物缺失，下一次模型调用仅可使用 `give_up`，所有事件照常发送。API 在预算结束后额外等待 30 秒。Worker 放弃任务时返回 `agent_abandoned`，超过 API 等待上限时返回 `worker_timeout`。客户端等待时间还需考虑任务准备和依赖安装。 |
+| `timeout_minutes` | Worker 的执行预算，接受 1–60 的整数（分钟），默认 3 分钟。Worker 最多再用 5 分钟收尾，API 最多再等 5 秒接收退出结果。客户端还需为任务准备和依赖安装预留时间。 |
 | `user_id` | 业务方传入的用户标识，用于跟踪调用。去除首尾空白后长度为 1–128 字符。认证以 JWT 为准。 |
 | `run_id` | 附件上传返回的 ID，由 32 位小写十六进制字符组成。无附件时省略，由服务生成。 |
 | `skill_id` | 技能上传返回的 UUID。 |
@@ -223,7 +223,7 @@ data: {"run_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 | `dependencies.started` | `manager`（字符串）为 `apt`、`python` 或 `npm`，表示该类依赖开始安装。仅为请求中指定了软件包的管理器发送。 |
 | `dependencies.completed` | `manager`（字符串）为 `apt`、`python` 或 `npm`，表示该类依赖已全部安装成功。 |
 | `reasoning` | `text`（字符串）为一个完整的思考块。模型提供可读思考时才会发送，一次运行可能有多个块。 |
-| `content` | `content`（字符串）为一个完整的正文块。一次运行可能有多个块，可按接收顺序展示。 |
+| `content` | `content`（字符串）为一个完整的正文块。一次运行可能有多个块，可按接收顺序展示。强制打断总结也通过此事件发送，最后一个总结正文块同时用作 `run.error.reason`。 |
 | `tool.started` | `call_id`（字符串）为模型返回的工具调用 ID，在同一响应流内用它关联 `tool.completed`。`name`（字符串）为工具名，MCP 工具带 `mcp_<服务名>_` 前缀。`arguments`（JSON 对象）为传给工具的实参。 |
 | `tool.completed` | `call_id` 和 `name`（字符串）对应开始事件。`status`（字符串）在工具正常返回时为 `succeeded`，抛出异常时为 `failed`。`result`（字符串，可为空）为工具返回的文本。抛出异常时，`result` 为错误消息，同时发送 `error`（字符串）记录异常类型名。 |
 | `output.structured` | `data`（字符串）为通过请求中 `schema_properties` 对应 Schema 校验的 JSON。再次解析该字符串得到业务结果对象，例如 `{"summary":"项目已通过验收"}`。 |
@@ -253,7 +253,7 @@ curl -fsS "$base$output_url" -H "$auth" -o summary.md
 | HTTP `413` | 检查上传大小。 |
 | HTTP `422` | 读取 JSON 响应中的 `detail`。字段校验错误通常含 `loc` 和 `msg`，文件校验错误可能直接返回字符串。 |
 | `run.completed` | 将任务标为成功。 |
-| `run.error` | 将任务标为失败并显示 `reason`。`code` 包括 `agent_abandoned`（任务被主动放弃）、`model_failed`（模型接口或响应异常）、`worker_timeout`（任务超时）、`worker_failed`（任务执行异常）、`structured_output_required`（缺少结构化结果）、`output_files_required`（缺少输出文件）和 `run_failed`（其他运行异常）。 |
+| `run.error` | 将任务标为失败并显示 `reason`。`code` 包括 `agent_abandoned`（模型调用 `give_up` 主动结束，`reason` 为模型提交的原因）、`worker_interrupted`（有交付物缺失时被强制打断，`reason` 使用模型正文，无正文时列出未交付项）、`model_failed`（模型接口或响应异常）、`worker_timeout`（Worker 命令超时或 API 等待退出结果超时）、`worker_failed`（任务执行异常）、`structured_output_required`（缺少结构化结果）、`output_files_required`（缺少输出文件）和 `run_failed`（其他运行异常）。 |
 | 终态前断流 | 将本次运行视为中断，记录已收到的 `run_id` 以便排查。 |
 
 HTTP 200 表示流已建立。收到 `run.completed` 后再确认整次运行成功。重新 POST 会开启一次新运行，客户端应按业务规则决定是否重试。

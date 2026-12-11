@@ -16,6 +16,7 @@ from pydantic import JsonValue
 from xlaunch.harness.package_install import INIT_TIMEOUT, install_dependencies
 from xlaunch.harness.run_request import HarnessRequest
 from xlaunch.harness.worker_client import (
+    WORKER_SHUTDOWN_GRACE,
     OutputFilesRequired,
     StructuredOutputRequired,
     WorkerExecutionError,
@@ -158,8 +159,10 @@ class HarnessRun:
         inputs: dict[str, Path],
     ) -> None:
         sandbox = None
-        # 沙箱 TTL 还要覆盖就绪、依赖安装、Worker 启动和清理。
-        ttl = timedelta(minutes=request.timeout_minutes + 3)
+        # 额外 180 秒覆盖就绪、文件传输、命令退出回报和清理。
+        ttl = timedelta(
+            minutes=request.timeout_minutes, seconds=180
+        ) + WORKER_SHUTDOWN_GRACE
         if request.init is not None:
             ttl += INIT_TIMEOUT
         try:

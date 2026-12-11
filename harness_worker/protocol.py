@@ -223,7 +223,7 @@ class WorkerModelError(BaseModel):
 class WorkerEvent(BaseModel):
     """Worker 通过标准输出逐条发送的 JSON 事件。"""
 
-    # worker.done 和 worker.abandoned 是内部结束标记，服务收到后还会检查退出码。
+    # worker.done、worker.abandoned 和 worker.interrupted 是内部结束标记，服务收到后还会检查退出码。
     type: Literal[
         "reasoning",
         "content",
@@ -233,6 +233,7 @@ class WorkerEvent(BaseModel):
         "output.file",
         "worker.model_error",
         "worker.abandoned",
+        "worker.interrupted",
         "worker.done",
     ]
     data: dict[str, JsonValue] = Field(default_factory=dict)

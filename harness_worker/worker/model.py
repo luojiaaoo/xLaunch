@@ -90,7 +90,7 @@ def create_model_client() -> OpenAIChatCompletionClient:
         message_preparer=prepare_reasoning,
         middleware=[check_model_response],
         function_invocation_configuration={
-            "max_iterations": 40,
+            "max_iterations": 9999,
         },
     )
 

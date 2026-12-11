@@ -1,7 +1,7 @@
-"""在沙箱内运行 Agent，直至交付完成或主动放弃。"""
+"""在沙箱内运行 Agent，直至交付完成、主动放弃或被强制打断。"""
 
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from json import dumps
 from math import ceil
@@ -11,13 +11,10 @@ from time import monotonic, time
 from agent_framework import (
     AgentSession,
     ChatContext,
-    ChatResponse,
-    ChatResponseUpdate,
     FileSystemAgentFileStore,
     FunctionInvocationContext,
     Message,
     MiddlewareTermination,
-    ResponseStream,
     SessionContext,
     SkillsProvider,
     TodoProvider,
@@ -45,6 +42,7 @@ from harness_worker.tools.shell import shell_tool
 
 from .deliverables import Deliverables
 from .events import ModelBlocks, emit, stream_tool_invocation
+from .helper import finish_tool_loop
 from .model import (
     ModelResponseError,
     create_model_client,
@@ -52,17 +50,18 @@ from .model import (
 )
 
 TIMEOUT_NOTICE_SECONDS = 30
-TIMEOUT_RESERVE_SECONDS = 10
-
-
-async def finish_tool_loop() -> AsyncIterator[ChatResponseUpdate]:
-    yield ChatResponseUpdate(finish_reason="stop")
+INTERRUPTION_RESERVE_SECONDS = 10
+INTERRUPTION_SUMMARY_INSTRUCTIONS = (
+    "Immediately reply in plain text in the original user's language. "
+    "Use two short sections: why the run could not be completed and which "
+    "requested deliverables remain unfinished. Report only known facts."
+)
 
 
 async def run(request: WorkerRequest, workspace: Path) -> None:
     deadline_timestamp = float(os.environ["XLAUNCH_WORKER_DEADLINE"])
     deadline = monotonic() + (deadline_timestamp - time())
-    give_up_at = deadline - TIMEOUT_RESERVE_SECONDS
+    interrupt_at = deadline - INTERRUPTION_RESERVE_SECONDS
     store = FileSystemAgentFileStore(workspace)
     prompt = request.prompt
     if request.attachments:
@@ -74,8 +73,8 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
     deliverables = Deliverables(request, SyncPath(workspace))
     prompt += deliverables.prompt_suffix
 
-    def should_give_up() -> bool:
-        return bool(deliverables.pending) and monotonic() >= give_up_at
+    def should_interrupt() -> bool:
+        return bool(deliverables.pending) and monotonic() >= interrupt_at
 
     shell = shell_tool(SyncPath(workspace))
     todos = TodoProvider()
@@ -107,11 +106,20 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         )
 
     model_blocks = ModelBlocks()
+    incomplete_run_final_summary_turns = 0
 
     @chat_middleware
     async def guide_model_turn(
         context: ChatContext, call_next: Callable[[], Awaitable[None]]
     ) -> None:
+        nonlocal incomplete_run_final_summary_turns
+        if incomplete_run_final_summary_turns >= 2:
+            # 工具调用被拒后最多再请求一次总结。
+            finish_tool_loop(
+                context, content="模型在总结阶段反复请求已禁用的工具，未能完成总结。"
+            )
+            return
+
         remaining = deadline - monotonic()
         if not deliverables.pending:
             context.options = {
@@ -123,28 +131,23 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 "All requested deliverables have been submitted. Give the final reply now, "
                 "listing the steps you took in order."
             )
-        elif remaining <= TIMEOUT_RESERVE_SECONDS:
-            if (context.options or {}).get("tool_choice") == "none":
-                # MAF 的收尾轮不能执行工具。先结束该轮，再由外层循环执行 give_up。
-                context.result = ResponseStream(
-                    finish_tool_loop(), finalizer=ChatResponse.from_updates
-                )
-                return
+        elif control.interrupted or remaining <= INTERRUPTION_RESERVE_SECONDS:
+            if not control.interrupted:
+                model_blocks.flush()
+                model_blocks.last_content = ""
+            control.interrupted = True
+            incomplete_run_final_summary_turns += 1
             context.options = {
                 **(context.options or {}),
-                "tools": [control.give_up],
-                "tool_choice": {
-                    "mode": "required",
-                    "required_function_name": control.give_up.name,
-                },
-                "allow_multiple_tool_calls": False,
+                "tools": [],
+                "tool_choice": "none",
             }
             notice = (
-                "The run is about to end. Call give_up immediately and explain "
-                "the deadline and any unfinished work in its reason."
+                "The run was forcibly interrupted because its tool execution budget ended. "
+                + INTERRUPTION_SUMMARY_INSTRUCTIONS
             )
         elif remaining <= TIMEOUT_NOTICE_SECONDS:
-            seconds = ceil(remaining - TIMEOUT_RESERVE_SECONDS)
+            seconds = max(0, ceil(remaining - INTERRUPTION_RESERVE_SECONDS))
             notice = (
                 f"Time limit approaching. You have about {seconds} seconds left to finish. "
                 "Finish and submit the outstanding deliverables now."
@@ -176,16 +179,17 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
     ) -> None:
         model_blocks.flush()
         if control.abandonment_reason is not None:
-            context.result = "The goal has already been abandoned."
-            return
+            raise MiddlewareTermination("Goal abandoned.")
         if not deliverables.pending:
             context.result = "All requested deliverables have been submitted. Give the final reply now."
             return
-        name = context.function.name
-        # 请求可能在截止前已经发出，但其他工具在最后阶段不能再启动。
-        if should_give_up() and name != control.give_up.name:
-            context.result = "The run is about to end. Call give_up now."
+        if control.interrupted:
+            context.result = (
+                "Tools are disabled during the interruption summary. "
+                + INTERRUPTION_SUMMARY_INSTRUCTIONS
+            )
             return
+        name = context.function.name
         if name in private_tools or name.startswith("todos_"):
             await call_next()
             if name == control.give_up.name and control.abandonment_reason is not None:
@@ -221,10 +225,8 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 "original request and finish the open todos before submitting the last required output. "
                 "Keep working on missing deliverables while a reasonable approach remains. "
                 "Investigate failures, fix recoverable errors, and try viable alternatives. "
-                "Use give_up when a concrete blocker makes the goal impossible to complete "
-                "after all reasonable recovery attempts, or when a deadline reminder directs you "
-                "to stop with unfinished work. Call give_up on its own and explain the blocker "
-                "and remaining work in its reason argument."
+                "If a concrete blocker prevents completion after reasonable recovery attempts, "
+                "call give_up on its own and explain the blocker and what remains unfinished. "
                 "\n\nRun Python commands with uv from the workspace. If a skill uses python or "
                 "python3 directly, use uv run python with the same arguments. "
                 "For packages needed beyond the preinstalled environment, create a workspace "
@@ -249,27 +251,45 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         session = agent.create_session()
         while True:
             try:
-                async for update in agent.run(prompt, stream=True, session=session):
-                    model_blocks.consume(update)
+                async with agent.run(prompt, stream=True, session=session) as stream:
+                    async for update in stream:
+                        model_blocks.consume(update)
+            except (ChatClientException, ModelResponseError):
+                if control.interrupted:
+                    break
+                if not should_interrupt():
+                    raise
+                prompt = request.prompt
+                continue
             finally:
                 model_blocks.flush()
-            if control.abandonment_reason is not None or not deliverables.pending:
-                break
-            if should_give_up():
-                prompt = "The run is about to end. Call give_up now."
-                continue
 
+            if (
+                control.interrupted
+                or control.abandonment_reason is not None
+                or not deliverables.pending
+            ):
+                break
             remaining_work = await describe_remaining_work(session)
             prompt = (
                 "The goal is still open. Continue from your current progress. Remaining work:\n- "
                 + "\n- ".join(remaining_work)
             )
+
     # 模型和 MCP 客户端关闭后，通知服务端 Worker 已执行完毕。
     if control.abandonment_reason is not None:
         emit(
             WorkerEvent(
                 type="worker.abandoned", data={"reason": control.abandonment_reason}
             )
+        )
+    elif control.interrupted:
+        interruption_reason = model_blocks.last_content or (
+            "The run was forcibly interrupted with unfinished deliverables. "
+            + " ".join(deliverables.pending.values())
+        )
+        emit(
+            WorkerEvent(type="worker.interrupted", data={"reason": interruption_reason})
         )
     else:
         emit(WorkerEvent(type="worker.done"))

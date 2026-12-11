@@ -20,13 +20,18 @@ class ModelBlocks:
     def __init__(self) -> None:
         self._block_type: Literal["reasoning", "content"] | None = None
         self._parts: list[str] = []
+        self.last_content = ""
 
     def flush(self) -> None:
-        if self._block_type is not None:
-            field = "content" if self._block_type == "content" else "text"
-            emit(WorkerEvent(type=self._block_type, data={field: "".join(self._parts)}))
-            self._parts.clear()
-            self._block_type = None
+        if self._block_type is None:
+            return
+        text = "".join(self._parts)
+        if self._block_type == "content" and text.strip():
+            self.last_content = text
+        field = "content" if self._block_type == "content" else "text"
+        emit(WorkerEvent(type=self._block_type, data={field: text}))
+        self._parts.clear()
+        self._block_type = None
 
     def consume(self, update: AgentResponseUpdate) -> None:
         for content in update.contents:

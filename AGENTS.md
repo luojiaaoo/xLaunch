@@ -2,7 +2,7 @@
 
 ## 服务架构
 
-xLaunch 通过 `POST /api/harness` 为多个业务系统提供 Harness 服务。FastAPI 为每次调用创建一个 OpenSandbox Docker 容器，Microsoft Agent Framework 在容器内处理提示和工作区文件。FastAPI 通过 SSE 发送运行状态、完整的思考和输出，以及工具调用和返回值。任务结束或客户端断开后，服务会尝试销毁沙箱，沙箱也会自动过期。
+xLaunch 通过 `POST /api/harness` 为多个业务系统提供 Harness 服务。FastAPI 为每次调用创建一个 OpenSandbox Docker 容器，Microsoft Agent Framework 在容器内处理提示和工作区文件。FastAPI 通过 SSE 发送运行状态、完整的思考和输出，以及工具调用和返回值。沙箱创建时会设置固定有效期，覆盖任务准备、执行、收尾和清理。任务结束或客户端断开后，服务会尝试销毁沙箱，沙箱也会自动过期。
 
 API 服务代码位于 `xlaunch/`。沙箱运行时代码位于仓库根目录的 `harness_worker/`，通过 `python -m harness_worker.worker` 启动。两边共用 `harness_worker/protocol.py` 中的请求模型、标准输出事件和沙箱路径，并各自维护 `pyproject.toml` 和 `uv.lock`。在仓库根目录用 `uv lock --project xlaunch` 或 `uv lock --project harness_worker` 更新对应的锁文件。
 
@@ -185,7 +185,13 @@ API 通过 OpenSandbox 读取每份文件的原始内容，并按工作区相对
 
 `tool.started` 和 `tool.completed` 的 `call_id` 沿用模型服务返回的工具调用 ID。`output_structured_data` 和 `output_file` 的调用参数、返回值和校验错误只交给 Agent。客户端分别通过 `output.structured` 和 `output.file` 接收成功提交的结果。
 
-每轮结束后，请求所需的文件和结构化输出均已通过校验时，Worker 结束运行。未请求这两类交付物时，Worker 在本轮自然结束后退出。还有交付物缺失时，Worker 把缺项和未完成的待办交给 Agent，在同一会话中继续执行，直到交付完成、Agent 调用 `give_up` 或 Worker 达到 `timeout_minutes` 指定的运行时限（默认三分钟）。Agent 调用 `give_up` 主动放弃后，API 发送错误码为 `agent_abandoned` 的 `run.error`。待办操作、放弃工具调用和续跑提示仅在 Worker 内部流转。
+每轮结束后，请求所需的文件和结构化输出均已通过校验时，Worker 结束运行。还有交付物缺失时，Worker 把缺项和未完成的待办交给 Agent，在同一会话中继续执行。Agent 遇到无法解决的具体阻碍时，可调用 `give_up` 主动结束运行，API 在错误码为 `agent_abandoned` 的 `run.error` 中返回 Agent 提交的原因。
+
+Worker 在每轮模型请求准备开始时检查 `timeout_minutes` 的剩余预算。进入最后 10 秒前已经开始准备的轮次照常完成，包括上下文压缩、模型请求和返回的工具调用。如果到下一轮仍有交付物缺失，Worker 禁用工具，要求模型说明未完成的原因，并在总结结束后停止续跑。模型在总结阶段仍请求工具时，Worker 拒绝执行，并最多再请求一次总结。补答后仍请求工具时，Worker 返回模型反复请求已禁用工具的原因。API 通过 `content` 发送总结正文，并在错误码为 `worker_interrupted` 的 `run.error` 中将最后一个总结正文块用作 `reason`。没有总结正文时，Worker 用未完成的交付项生成原因。待办操作、`give_up` 工具调用和续跑提示仅在 Worker 内部流转。
+
+Worker 命令的硬超时为 `timeout_minutes` 加 5 分钟。到达硬超时后，API 最多再等待 5 秒接收命令的退出结果。沙箱报告命令超时或 API 等待超时，都会返回错误码为 `worker_timeout` 的 `run.error`。
+
+沙箱有效期为 Worker 命令的硬超时加 180 秒（3 分钟），用于等待就绪、传输文件、接收退出结果和清理。传入 `init` 时再加 3 分钟的依赖安装预算。默认 `timeout_minutes=3` 时，沙箱有效期为 11 分钟，传入 `init` 时为 14 分钟。
 
 思考或正文块结束就发送，工具调用开始和结束时也各自立即发送事件。模型返回可读思考时才会发送 `reasoning`。客户端可按 `call_id` 关联同一次工具调用，在收到 `run.completed` 或 `run.error` 后结束处理。事件流在终态事件之前关闭时，客户端应将本次运行视为中断。API 内部异常详情在服务端日志中按 `run_id` 查询。浏览器可用 `fetch` 发送 POST 并读取响应流。
 
