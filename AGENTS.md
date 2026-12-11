@@ -25,7 +25,9 @@ Compose 将 `xlaunch/xlaunch.toml` 以只读方式挂载到 API 容器中。各 
 
 Compose 的 `vllm-tokenizer` 用 CPU 启动 `vllm launch render`。在根目录 `.env` 设置 `VLLM_TOKENIZER_MODEL`，默认 `Qwen/Qwen3.8-27B`。vLLM 从 ModelScope 获取分词所需文件，缓存保存在 `./data/modelscope/`。分词模型及聊天模板应与推理网关使用的版本一致。
 
-`[model]` 的 `max_context_window_tokens` 和 `max_output_tokens` 按推理网关实际限制填写。Worker 扣除生成预算，并为网关和分词服务间的部署差异预留输入预算的 10%（至少 256 token）。每次调用前，Worker 将消息和工具定义发给 `http://vllm-tokenizer:8000/tokenize`，请求超时为 10 秒。超出预算时先压缩较早的工具结果，必要时再裁剪较早的消息组，并重新计数。分词请求失败或压缩后仍超限时返回 `run.error`。上传附件由 Agent 在沙箱里读取。
+`[model]` 的 `max_context_window_tokens` 和 `max_output_tokens` 按推理网关实际限制填写。Worker 扣除生成预算后，为逐条消息计数与完整推理请求的差异预留输入预算的 10%（至少 256 token）。MAF 在模型调用前用 vLLM `/tokenize` 统计消息文本，单次分词请求超时为 10 秒。超出预算时按需压缩旧工具结果、生成摘要并按消息组裁剪历史。分词请求失败时返回 `run.error`。上传附件由 Agent 在沙箱里读取。
+
+摘要复用 `[model].id` 指定的模型。摘要输入上限取 8,000 token 与压缩预算中的较小值，计数仍使用 vLLM。
 
 ## 系统认证和调用历史
 

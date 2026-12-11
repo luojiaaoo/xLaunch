@@ -26,13 +26,12 @@ from agent_framework.exceptions import ChatClientException
 from agent_framework.openai import OpenAIChatCompletionClient
 from anyio import Path
 from asyncer import runnify
-from httpx import AsyncClient
 from pydantic import JsonValue
 from pydantic_core import to_jsonable_python
 
 from harness_worker.context_budget import (
     ContextBudgetError,
-    ContextBudgetProvider,
+    create_automatic_compaction,
 )
 from harness_worker.protocol import (
     REQUEST_FILE,
@@ -249,17 +248,6 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
 
     max_output_tokens = int(os.environ["XLAUNCH_MAX_OUTPUT_TOKENS"])
     async with AsyncExitStack() as connections:
-        tokenizer = await connections.enter_async_context(
-            AsyncClient(
-                base_url="http://vllm-tokenizer:8000",
-                timeout=10.0,
-            )
-        )
-        context_budget = ContextBudgetProvider(
-            tokenizer_client=tokenizer,
-            context_tokens=int(os.environ["XLAUNCH_MAX_CONTEXT_WINDOW_TOKENS"]),
-            output_tokens=max_output_tokens,
-        )
         client = OpenAIChatCompletionClient(
             model=os.environ["OPENAI_MODEL"],
             base_url=os.environ["OPENAI_BASE_URL"],
@@ -267,13 +255,15 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             response_parser=parse_reasoning,
             message_preparer=prepare_reasoning,
             middleware=[check_model_response],
-            function_invocation_configuration={
-                # 分别限制模型往返次数和工具调用次数。
-                "max_iterations": 12,
-                "max_function_calls": 30,
-            },
         )
         connections.push_async_callback(client.close)
+        automatic_compaction = connections.enter_context(
+            create_automatic_compaction(
+                context_tokens=int(os.environ["XLAUNCH_MAX_CONTEXT_WINDOW_TOKENS"]),
+                output_tokens=max_output_tokens,
+                summarizer=client,
+            )
+        )
         mcp_tools = [
             await connect_mcp_tool(connections, name, config)
             for name, config in (request.mcp or {}).items()
@@ -304,6 +294,8 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
                 + skill_instructions
             ),
             max_output_tokens=max_output_tokens,
+            before_compaction_strategy=automatic_compaction,
+            default_options={"store": False},
             skills_provider=skills_provider,
             # 文件工具仅操作一次性工作区，当前接口可以直接执行这些工具。
             file_access_store=store,
@@ -314,7 +306,6 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             disable_file_memory=True,
             disable_web_search=True,
             tools=[*output_tools, control.give_up, shell, *mcp_tools],
-            context_providers=[context_budget],
             middleware=[stream_tool_invocation],
         )
         session = agent.create_session()
