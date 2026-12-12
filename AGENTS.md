@@ -185,7 +185,7 @@ API 通过 OpenSandbox 读取每份文件的原始内容，并按工作区相对
 
 `tool.started` 和 `tool.completed` 的 `call_id` 沿用模型服务返回的工具调用 ID。`output_structured_data` 和 `output_file` 的调用参数、返回值和校验错误只交给 Agent。客户端分别通过 `output.structured` 和 `output.file` 接收成功提交的结果。
 
-交付物已全部提交或进入超时总结阶段后，Worker 拦截公开工具调用并依次发送 `tool.started` 和 `tool.completed`，完成事件的 `error` 为 `ToolBlocked`。被拦截的工具不会执行。
+交付物已全部提交或进入超时总结阶段后，Worker 通过系统指令要求模型直接回复，并从模型请求中移除工具定义。如果模型仍请求调用已注册的公开工具，Worker 会拦截调用并依次发送 `tool.started` 和 `tool.completed`，完成事件的 `error` 为 `ToolBlocked`。总结最多请求三次。交付物已齐全时，用尽总结次数仍按交付成功结束运行。
 
 每轮结束后，请求所需的文件和结构化输出均已通过校验时，Worker 结束运行。还有交付物缺失时，Worker 把缺项和未完成的待办交给 Agent，在同一会话中继续执行。Agent 遇到无法解决的具体阻碍时，可调用 `give_up` 主动结束运行，API 在错误码为 `agent_abandoned` 的 `run.error` 中返回 Agent 提交的原因。
 

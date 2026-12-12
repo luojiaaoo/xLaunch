@@ -7,10 +7,12 @@ from json import dumps
 from math import ceil
 from pathlib import Path as SyncPath
 from time import monotonic, time
+from typing import Any
 
 from agent_framework import (
     AgentSession,
     ChatContext,
+    ContextProvider,
     FileSystemAgentFileStore,
     FunctionInvocationContext,
     Message,
@@ -21,6 +23,7 @@ from agent_framework import (
     chat_middleware,
     create_harness_agent,
     function_middleware,
+    merge_chat_options,
 )
 from agent_framework.exceptions import ChatClientException
 from anyio import Path
@@ -51,6 +54,7 @@ from .model import (
 
 TIMEOUT_NOTICE_SECONDS = 30
 INTERRUPTION_RESERVE_SECONDS = 10
+MAX_FINAL_SUMMARY_TURNS = 3
 INTERRUPTION_SUMMARY_INSTRUCTIONS = (
     "Immediately reply in plain text in the original user's language. "
     "Use two short sections: why the run could not be completed and which "
@@ -106,14 +110,14 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
         )
 
     model_blocks = ModelBlocks()
-    incomplete_run_final_summary_turns = 0
+    final_summary_turns = 0
 
     @chat_middleware
     async def guide_model_turn(
         context: ChatContext, call_next: Callable[[], Awaitable[None]]
     ) -> None:
-        nonlocal incomplete_run_final_summary_turns
-        if incomplete_run_final_summary_turns >= 3:
+        nonlocal final_summary_turns
+        if final_summary_turns >= MAX_FINAL_SUMMARY_TURNS:
             # 首次总结后，工具调用被拒时最多再请求两次总结。
             finish_tool_loop(
                 context, content="模型在总结阶段反复请求已禁用的工具，未能完成总结。"
@@ -122,29 +126,18 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
 
         remaining = deadline - monotonic()
         if not deliverables.pending:
-            context.options = {
-                **(context.options or {}),
-                "tools": [],
-                "tool_choice": "none",
-            }
             notice = (
-                "All requested deliverables have been submitted. Give the final reply now, "
-                "listing the steps you took in order."
+                "All requested deliverables have been submitted. All tools are disabled. "
+                "Reply directly with the steps you took in order."
             )
         elif control.interrupted or remaining <= INTERRUPTION_RESERVE_SECONDS:
             if not control.interrupted:
                 model_blocks.flush()
                 model_blocks.last_content = ""
             control.interrupted = True
-            incomplete_run_final_summary_turns += 1
-            context.options = {
-                **(context.options or {}),
-                "tools": [],
-                "tool_choice": "none",
-            }
             notice = (
                 "The run was forcibly interrupted because its tool execution budget ended. "
-                + "IMPORTANT: All tools are disabled. Do not attempt to call any tool. \n\n"
+                "All tools are disabled. "
                 + INTERRUPTION_SUMMARY_INSTRUCTIONS
             )
         elif remaining <= TIMEOUT_NOTICE_SECONDS:
@@ -157,22 +150,33 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             await call_next()
             return
 
+        options = merge_chat_options(
+            dict(context.options or {}), {"instructions": notice}
+        )
+        if not deliverables.pending or control.interrupted:
+            final_summary_turns += 1
+            # 只修改本轮模型请求，保留函数中间件拒绝并记录异常工具调用的能力。
+            options.update(tools=[], tool_choice="none")
+        context.options = options
+
         if deliverables.pending:
             remaining_work = await describe_remaining_work(session)
-            worklist = dumps(remaining_work, ensure_ascii=False).replace("<", r"\u003c")
-            notice += f"\nCurrent unfinished work:\n{worklist}"
-
-        reminder = Message(
-            role="user",
-            contents=[f"<system-reminder>\n{notice}\n</system-reminder>"],
-        )
-        # 将提醒标记为临时上下文，避免框架将其写入会话历史。
-        reminder_context = SessionContext(
-            session_id=session.session_id, input_messages=[]
-        )
-        reminder_context.extend_messages("xlaunch-reminder", [reminder])
-        context.messages = [*context.messages, *reminder_context.get_messages()]
+            worklist = dumps(remaining_work, ensure_ascii=False)
+            # 待办和路径可能来自用户输入，以临时 user 消息发给模型。
+            reminder = Message(
+                role="user", contents=[f"Current unfinished work:\n{worklist}"]
+            )
+            reminder_context = SessionContext(
+                session_id=session.session_id, input_messages=[]
+            )
+            reminder_context.extend_messages("xlaunch-reminder", [reminder])
+            context.messages = [*context.messages, *reminder_context.get_messages()]
         await call_next()
+
+    class TurnGuidanceProvider(ContextProvider):
+        async def before_run(self, *, context: SessionContext, **_: Any) -> None:
+            # Provider 的中间件在每轮历史和工具组装后、上下文压缩前执行。
+            context.extend_middleware(self.source_id, guide_model_turn)
 
     @function_middleware
     async def guard_tool_invocation(
@@ -256,7 +260,8 @@ async def run(request: WorkerRequest, workspace: Path) -> None:
             disable_file_memory=True,
             disable_web_search=True,
             tools=[*deliverables.tools, control.give_up, shell, *mcp_tools],
-            middleware=[guide_model_turn, guard_tool_invocation],
+            context_providers=[TurnGuidanceProvider("xlaunch-turn-guidance")],
+            middleware=[guard_tool_invocation],
         )
         session = agent.create_session()
         while True:
